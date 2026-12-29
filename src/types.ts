@@ -1,0 +1,117 @@
+export const GUARDIAN_RELATIONS = [
+  "Ba",
+  "Mẹ",
+  "Anh",
+  "Chị",
+  "Ông",
+  "Bà",
+  "Cô",
+  "Chưa xác định",
+] as const;
+
+export type GuardianRelation = (typeof GUARDIAN_RELATIONS)[number];
+
+export type StorageOpenMode = "normal" | "read_only" | "force";
+export type FollowupFilter = "all" | "today" | "next_7_days" | "overdue_30d";
+export type VisitDateFilter =
+  | "all"
+  | "today"
+  | "last_7_days"
+  | "this_month"
+  | "specific";
+export type VisitType = "new" | "followup";
+
+export interface LockInfo {
+  computerName: string;
+  pid: number;
+  openedAt: string;
+}
+
+export interface StorageStatus {
+  status: "needs_folder" | "locked" | "ready" | "error";
+  dataDir: string | null;
+  readOnly: boolean;
+  lockInfo: LockInfo | null;
+  conflictFiles: string[];
+  errorMessage: string | null;
+}
+
+export interface AgeInfo {
+  display: string;
+  totalMonths: number;
+  totalDays: number;
+}
+
+export interface PatientInput {
+  fullName: string;
+  dob: string;
+  address: string;
+  guardianName: string;
+  guardianRelation: GuardianRelation;
+  notes: string;
+}
+
+export interface MedicationItem {
+  drugName: string;
+  dosage: string;
+}
+
+export interface VisitInput {
+  patientId: number;
+  visitDate: string;
+  visitType: VisitType;
+  weightKg: number | null;
+  diagnosis: string;
+  treatmentDays: number | null;
+  followupDate: string | null;
+  medications: MedicationItem[];
+}
+
+export interface PatientFilter {
+  search: string | null;
+  followupFilter: FollowupFilter | null;
+  visitDateFilter: VisitDateFilter | null;
+  specificVisitDate: string | null;
+  hasNotesOnly: boolean;
+}
+
+export interface PatientSummary {
+  id: number;
+  fullName: string;
+  dob: string;
+  ageDisplay: string;
+  address: string;
+  guardianName: string;
+  guardianRelation: string;
+  hasNotes: boolean;
+  latestVisitDate: string | null;
+  latestFollowupDate: string | null;
+  latestWeightKg: number | null;
+}
+
+export interface VisitDetail {
+  id: number;
+  patientId: number;
+  visitDate: string;
+  visitType: VisitType;
+  ageAtVisit: string;
+  weightKg: number | null;
+  diagnosis: string;
+  treatmentDays: number | null;
+  followupDate: string | null;
+  medications: MedicationItem[];
+}
+
+export interface PatientDetail {
+  id: number;
+  fullName: string;
+  dob: string;
+  ageDisplay: string;
+  address: string;
+  guardianName: string;
+  guardianRelation: string;
+  notes: string;
+  latestWeightKg: number | null;
+  latestWeightDate: string | null;
+  visits: VisitDetail[];
+}
