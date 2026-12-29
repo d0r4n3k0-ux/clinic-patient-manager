@@ -159,7 +159,7 @@ export default function App() {
       return;
     }
     void loadPatients(filter);
-  }, [isReady, activeDataDir, filter, loadPatients]);
+  }, [isReady, activeDataDir, readOnly, filter, loadPatients]);
 
   async function handleChangeDir() {
     setSwitchingDir(true);
@@ -180,6 +180,10 @@ export default function App() {
 
   function handleSelectPatient(patientId: number) {
     setSelectedPatientId(patientId);
+    if (patientDetail?.id !== patientId) {
+      setPatientDetail(null);
+    }
+    setDetailError(null);
     setPatientMode("view");
     setAppBannerError(null);
     void loadPatientDetail(patientId);
@@ -193,34 +197,33 @@ export default function App() {
     setAppBannerError(null);
   }
 
-  async function handleSavePatient(input: PatientInput) {
+  async function handleSavePatient(input: PatientInput, editPatientId?: number) {
     if (patientMode === "create") {
       const newId = await api.createPatient(input);
+      setPatientDetail(null);
+      setDetailError(null);
       setSelectedPatientId(newId);
       setPatientMode("view");
       await Promise.all([loadPatients(filter), loadPatientDetail(newId)]);
       return;
     }
-    if (patientMode === "edit" && selectedPatientId !== null) {
-      await api.updatePatient(selectedPatientId, input);
+    const targetId = editPatientId ?? selectedPatientId;
+    if (patientMode === "edit" && targetId !== null) {
+      await api.updatePatient(targetId, input);
       setPatientMode("view");
-      await Promise.all([
-        loadPatients(filter),
-        loadPatientDetail(selectedPatientId),
-      ]);
+      await Promise.all([loadPatients(filter), loadPatientDetail(targetId)]);
     }
   }
 
-  async function handleDeletePatient() {
-    if (selectedPatientId === null) {
-      return;
-    }
-    const deletedId = selectedPatientId;
+  async function handleDeletePatient(deletedId: number) {
     const prevIdx = patients.findIndex((p) => p.id === deletedId);
     await api.deletePatient(deletedId);
 
     const updated = await loadPatients(filter);
     const remaining = updated ?? patients.filter((p) => p.id !== deletedId);
+    if (selectedPatientId !== deletedId) {
+      return;
+    }
     setPatientMode("view");
 
     if (remaining.length === 0) {
@@ -234,6 +237,8 @@ export default function App() {
     const nextIdx =
       prevIdx >= 0 ? Math.min(prevIdx, remaining.length - 1) : 0;
     const nextId = remaining[nextIdx].id;
+    setPatientDetail(null);
+    setDetailError(null);
     setSelectedPatientId(nextId);
     await loadPatientDetail(nextId);
   }
@@ -310,6 +315,11 @@ export default function App() {
     );
   }
 
+  const visiblePatientDetail =
+    patientDetail && patientDetail.id === selectedPatientId
+      ? patientDetail
+      : null;
+
   return (
     <div className="app-shell">
       <TopBar
@@ -365,17 +375,17 @@ export default function App() {
                 <strong>+ Thêm bệnh nhân mới</strong> để tạo hồ sơ.
               </p>
             </div>
-          ) : detailLoading && !patientDetail ? (
+          ) : detailLoading && !visiblePatientDetail ? (
             <div className="card detail-loading">Đang tải hồ sơ bệnh nhân...</div>
           ) : detailError ? (
             <div className="card form-error-banner" role="alert">
               Không thể tải hồ sơ bệnh nhân: {detailError}
             </div>
-          ) : patientDetail ? (
+          ) : visiblePatientDetail ? (
             <>
               <PatientHeader
                 mode={patientMode}
-                patient={patientDetail}
+                patient={visiblePatientDetail}
                 readOnly={readOnly}
                 onStartEdit={() => setPatientMode("edit")}
                 onCancelForm={() => setPatientMode("view")}
@@ -383,9 +393,9 @@ export default function App() {
                 onDelete={handleDeletePatient}
               />
               <VisitList
-                key={patientDetail.id}
-                patientId={patientDetail.id}
-                visits={patientDetail.visits}
+                key={visiblePatientDetail.id}
+                patientId={visiblePatientDetail.id}
+                visits={visiblePatientDetail.visits}
                 readOnly={readOnly}
                 onCreateVisit={handleCreateVisit}
                 onUpdateVisit={handleUpdateVisit}

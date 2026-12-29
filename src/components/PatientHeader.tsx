@@ -20,8 +20,8 @@ export interface PatientHeaderProps {
   readOnly: boolean;
   onStartEdit: () => void;
   onCancelForm: () => void;
-  onSave: (input: PatientInput) => Promise<void>;
-  onDelete: () => Promise<void>;
+  onSave: (input: PatientInput, editPatientId?: number) => Promise<void>;
+  onDelete: (patientId: number) => Promise<void>;
 }
 
 function normalizeRelation(raw: string | undefined): GuardianRelation {
@@ -138,14 +138,17 @@ export function PatientHeader({
 
     setSaving(true);
     try {
-      await onSave({
-        fullName: trimmedName,
-        dob,
-        address: address.trim(),
-        guardianName: guardianName.trim(),
-        guardianRelation,
-        notes: notes.trim(),
-      });
+      await onSave(
+        {
+          fullName: trimmedName,
+          dob,
+          address: address.trim(),
+          guardianName: guardianName.trim(),
+          guardianRelation,
+          notes: notes.trim(),
+        },
+        mode === "edit" ? patient?.id : undefined,
+      );
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -154,13 +157,13 @@ export function PatientHeader({
   }
 
   async function handleConfirmDelete() {
-    if (readOnly || deleting) {
+    if (!patient || readOnly || deleting) {
       return;
     }
     setDeleting(true);
     setDeleteError(null);
     try {
-      await onDelete();
+      await onDelete(patient.id);
       setConfirmDeleteOpen(false);
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : String(err));
