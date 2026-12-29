@@ -290,7 +290,23 @@ pub fn update_patient(
     now_iso: &str,
 ) -> Result<(), String> {
     let p = validate_patient_input(input, today)?;
-    let affected = conn
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| db_err("Không thể bắt đầu transaction cập nhật bệnh nhân", e))?;
+
+    let has_earlier_visit: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM visits WHERE patient_id = ?1 AND visit_date < ?2 LIMIT 1",
+            params![id, p.dob],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| db_err("Không thể kiểm tra ngày khám hiện có", e))?;
+    if has_earlier_visit.is_some() {
+        return Err("Ngày sinh không thể lớn hơn ngày khám đã lưu".to_string());
+    }
+
+    let affected = tx
         .execute(
             "UPDATE patients SET
                 full_name = ?1,
@@ -323,6 +339,8 @@ pub fn update_patient(
     if affected == 0 {
         return Err("Không tìm thấy bệnh nhân để cập nhật".to_string());
     }
+    tx.commit()
+        .map_err(|e| db_err("Không thể commit cập nhật hồ sơ bệnh nhân", e))?;
     Ok(())
 }
 
@@ -1108,6 +1126,50 @@ mod tests {
         assert_eq!(json["latestWeightKg"], 14.5);
         assert_eq!(json["latestWeightDate"], "2026-12-29");
         assert_eq!(json["visits"][0]["ageAtVisit"], "3.5 tuổi");
+
+        // Reject updating dob past an existing visit (still <= today), keep record readable
+        let dob_after_visit_err = update_patient(
+            &conn,
+            pid,
+            &patient_input(
+                "Nguyễn Minh Anh",
+                "2026-11-30",
+                "Bình Thạnh",
+                "Trần Thị Lan",
+                "Mẹ",
+                "Dị ứng penicillin",
+            ),
+            today,
+            "2026-12-29T11:30:00",
+        )
+        .unwrap_err();
+        assert!(
+            dob_after_visit_err.contains("ngày khám"),
+            "unexpected error: {dob_after_visit_err}"
+        );
+        let still_readable = get_patient_detail(&conn, pid, today).unwrap();
+        assert_eq!(still_readable.dob, "2023-08-15");
+
+        // Boundary: dob equal to earliest visit_date is allowed
+        update_patient(
+            &conn,
+            pid,
+            &patient_input(
+                "Nguyễn Minh Anh",
+                "2026-11-29",
+                "Bình Thạnh",
+                "Trần Thị Lan",
+                "Mẹ",
+                "Dị ứng penicillin",
+            ),
+            today,
+            "2026-12-29T11:35:00",
+        )
+        .unwrap();
+        assert_eq!(
+            get_patient_detail(&conn, pid, today).unwrap().visits[1].age_at_visit,
+            "0 ngày tuổi"
+        );
 
         // Non-existent updates/deletes fail
         assert!(update_patient(
