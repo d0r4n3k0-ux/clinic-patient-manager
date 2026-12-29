@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { api } from "../api";
-import type {
-  MedicationItem,
-  VisitDetail,
-  VisitInput,
-  VisitType,
+import {
+  MEDICATION_FORMS,
+  type MedicationForm,
+  type MedicationItem,
+  type VisitDetail,
+  type VisitInput,
+  type VisitType,
 } from "../types";
 import {
   formatIsoWithWeekdayVi,
@@ -28,6 +30,7 @@ interface MedRow {
   key: number;
   drugName: string;
   dosage: string;
+  form: MedicationForm;
 }
 
 function makeInitialRows(
@@ -39,9 +42,10 @@ function makeInitialRows(
       key: nextKey(),
       drugName: m.drugName,
       dosage: m.dosage,
+      form: m.form ?? "TP",
     }));
   }
-  return [{ key: nextKey(), drugName: "", dosage: "" }];
+  return [{ key: nextKey(), drugName: "", dosage: "", form: "TP" }];
 }
 
 export function VisitForm({
@@ -107,7 +111,10 @@ export function VisitForm({
   function handleAddMedRow() {
     const newKey = keySeq;
     setKeySeq((prev) => prev + 1);
-    setMedRows((prev) => [...prev, { key: newKey, drugName: "", dosage: "" }]);
+    setMedRows((prev) => [
+      ...prev,
+      { key: newKey, drugName: "", dosage: "", form: "TP" },
+    ]);
   }
 
   function handleRemoveMedRow(rowKey: number) {
@@ -115,7 +122,7 @@ export function VisitForm({
   }
 
   function handleDrugNameChange(rowKey: number, nextDrugName: string) {
-    // Clinical safety: selecting a drug suggestion ONLY updates drugName, never dosage.
+    // Clinical safety: selecting a drug suggestion ONLY updates drugName, never dosage or form.
     setMedRows((prev) =>
       prev.map((row) =>
         row.key === rowKey ? { ...row, drugName: nextDrugName } : row,
@@ -127,6 +134,14 @@ export function VisitForm({
     setMedRows((prev) =>
       prev.map((row) =>
         row.key === rowKey ? { ...row, dosage: nextDosage } : row,
+      ),
+    );
+  }
+
+  function handleFormChange(rowKey: number, nextForm: MedicationForm) {
+    setMedRows((prev) =>
+      prev.map((row) =>
+        row.key === rowKey ? { ...row, form: nextForm } : row,
       ),
     );
   }
@@ -178,6 +193,7 @@ export function VisitForm({
       .map((row) => ({
         drugName: row.drugName.trim(),
         dosage: row.dosage.trim(),
+        form: row.form,
       }));
 
     setSaving(true);
@@ -293,6 +309,7 @@ export function VisitForm({
             <div className="med-rows-head">
               <span>Tên thuốc</span>
               <span>Liều lượng sử dụng</span>
+              <span>Dạng thuốc</span>
               <span aria-hidden="true" />
             </div>
             {medRows.map((row, idx) => (
@@ -308,11 +325,25 @@ export function VisitForm({
                 <input
                   type="text"
                   value={row.dosage}
-                  placeholder="vd: Sáng 1/2 gói, chiều 1/2 gói sau ăn"
+                  placeholder="vd: Sáng 1/2, chiều 1/2 sau ăn"
                   disabled={readOnly || saving}
                   aria-label={`Liều lượng dòng ${idx + 1}`}
                   onChange={(e) => handleDosageChange(row.key, e.target.value)}
                 />
+                <select
+                  value={row.form}
+                  disabled={readOnly || saving}
+                  aria-label={`Dạng thuốc dòng ${idx + 1}`}
+                  onChange={(e) =>
+                    handleFormChange(row.key, e.target.value as MedicationForm)
+                  }
+                >
+                  {MEDICATION_FORMS.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="btn-icon-danger"

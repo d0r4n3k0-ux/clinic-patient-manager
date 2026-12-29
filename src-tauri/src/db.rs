@@ -2,7 +2,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::Path;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 pub const DB_FILE_NAME: &str = "clinic_data.db";
 
 const FUTURE_VERSION_ERR: &str =
@@ -76,10 +76,23 @@ fn migrate_v0_to_v1(conn: &mut Connection) -> Result<(), String> {
         .map_err(|e| format!("Không thể bắt đầu transaction migration: {e}"))?;
     tx.execute_batch(SCHEMA_V1_SQL)
         .map_err(|e| format!("Không thể áp dụng schema v1: {e}"))?;
-    tx.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))
+    tx.execute_batch("PRAGMA user_version = 1;")
         .map_err(|e| format!("Không thể cập nhật user_version: {e}"))?;
     tx.commit()
         .map_err(|e| format!("Không thể commit migration v1: {e}"))
+}
+
+fn migrate_v1_to_v2(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("Không thể bắt đầu transaction migration v2: {e}"))?;
+    tx.execute_batch(
+        "ALTER TABLE visit_medications ADD COLUMN form TEXT NOT NULL DEFAULT 'TP';
+         PRAGMA user_version = 2;",
+    )
+    .map_err(|e| format!("Không thể áp dụng schema v2: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("Không thể commit migration v2: {e}"))
 }
 
 pub fn open_and_migrate(
@@ -149,8 +162,11 @@ pub fn open_and_migrate(
     conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;")
         .map_err(|e| format!("Không thể thiết lập PRAGMA an toàn: {e}"))?;
 
-    if version < CURRENT_SCHEMA_VERSION {
+    if version < 1 {
         migrate_v0_to_v1(&mut conn)?;
+    }
+    if version < 2 {
+        migrate_v1_to_v2(&mut conn)?;
     }
 
     Ok(conn)
@@ -161,6 +177,7 @@ pub fn open_in_memory_for_test() -> Connection {
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .expect("enable foreign keys");
     migrate_v0_to_v1(&mut conn).expect("migrate schema v1");
+    migrate_v1_to_v2(&mut conn).expect("migrate schema v2");
     conn
 }
 
@@ -194,7 +211,7 @@ mod tests {
         assert_eq!(journal_mode.to_lowercase(), "delete");
         assert_eq!(synchronous, 2);
         assert_eq!(foreign_keys, 1);
-        assert_eq!(user_version, 1);
+        assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
 
         let mut stmt = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('patients', 'visits', 'visit_medications') ORDER BY name")
@@ -321,5 +338,60 @@ mod tests {
             [],
         );
         assert!(insert_res.is_err());
+    }
+
+    #[test]
+    fn migrates_v1_to_v2_preserving_data_and_creating_backup() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join(DB_FILE_NAME);
+        let backups_dir = dir.path().join("backups");
+
+        {
+            let mut conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = ON;")
+                .unwrap();
+            migrate_v0_to_v1(&mut conn).unwrap();
+            conn.execute(
+                "INSERT INTO patients (full_name, full_name_norm, dob, created_at, updated_at)
+                 VALUES ('Bé An', 'be an', '2023-05-10', '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
+                [],
+            )
+            .unwrap();
+            let pid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO visits (patient_id, visit_date, visit_type, created_at, updated_at)
+                 VALUES (?1, '2026-12-29', 'new', '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
+                [pid],
+            )
+            .unwrap();
+            let vid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO visit_medications (visit_id, sort_order, drug_name, drug_name_norm, dosage)
+                 VALUES (?1, 0, 'Augmentin', 'augmentin', 'Sáng 1/2, chiều 1/2')",
+                [vid],
+            )
+            .unwrap();
+        }
+
+        let conn = open_and_migrate(&db_path, false, &backups_dir).unwrap();
+        let user_version: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_version, 2);
+
+        let form: String = conn
+            .query_row("SELECT form FROM visit_medications LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(form, "TP");
+
+        let pre_backups: Vec<_> = fs::read_dir(&backups_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("clinic_data_pre_v1_") && n.ends_with(".db"))
+            .collect();
+        assert_eq!(pre_backups.len(), 1);
     }
 }

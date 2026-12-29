@@ -1110,8 +1110,13 @@ code {
 }
 
 .col-drug {
-  width: 38%;
+  width: 34%;
   font-weight: 600;
+}
+
+.col-form {
+  width: 96px;
+  white-space: nowrap;
 }
 
 .visit-footer {
@@ -1186,7 +1191,7 @@ code {
 .med-rows-head,
 .med-row {
   display: grid;
-  grid-template-columns: 1fr 1.35fr 32px;
+  grid-template-columns: 1.15fr 0.95fr 104px 32px;
   gap: 8px;
   align-items: start;
 }

@@ -1,6 +1,7 @@
 use crate::domain::{
     calculate_age, compute_followup_date, normalize_vietnamese, parse_iso_date,
-    validate_guardian_relation, validate_weight_kg,
+    validate_guardian_relation, validate_medication_form, validate_weight_kg,
+    DEFAULT_MEDICATION_FORM,
 };
 use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction};
@@ -18,11 +19,17 @@ pub struct PatientInput {
     pub notes: String,
 }
 
+fn default_medication_form() -> String {
+    DEFAULT_MEDICATION_FORM.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MedicationItem {
     pub drug_name: String,
     pub dosage: String,
+    #[serde(default = "default_medication_form")]
+    pub form: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -114,7 +121,7 @@ struct ValidatedVisit {
     diagnosis: String,
     treatment_days: Option<i32>,
     followup_date: Option<String>,
-    medications: Vec<(String, String, String)>,
+    medications: Vec<(String, String, String, &'static str)>,
 }
 
 fn db_err(context: &str, err: rusqlite::Error) -> String {
@@ -205,22 +212,20 @@ fn validate_visit_input(conn: &Connection, input: &VisitInput) -> Result<Validat
     }
     let followup_date = followup_date_parsed.map(format_date);
 
-    let medications = input
-        .medications
-        .iter()
-        .filter_map(|m| {
-            let drug_name = m.drug_name.trim();
-            if drug_name.is_empty() {
-                None
-            } else {
-                Some((
-                    drug_name.to_string(),
-                    normalize_vietnamese(drug_name),
-                    m.dosage.trim().to_string(),
-                ))
-            }
-        })
-        .collect();
+    let mut medications = Vec::new();
+    for m in &input.medications {
+        let drug_name = m.drug_name.trim();
+        if drug_name.is_empty() {
+            continue;
+        }
+        let form = validate_medication_form(&m.form)?;
+        medications.push((
+            drug_name.to_string(),
+            normalize_vietnamese(drug_name),
+            m.dosage.trim().to_string(),
+            form,
+        ));
+    }
 
     Ok(ValidatedVisit {
         visit_date: format_date(visit_date),
@@ -236,20 +241,20 @@ fn validate_visit_input(conn: &Connection, input: &VisitInput) -> Result<Validat
 fn insert_medications(
     tx: &Transaction<'_>,
     visit_id: i64,
-    medications: &[(String, String, String)],
+    medications: &[(String, String, String, &'static str)],
 ) -> Result<(), String> {
     if medications.is_empty() {
         return Ok(());
     }
     let mut stmt = tx
         .prepare(
-            "INSERT INTO visit_medications (visit_id, sort_order, drug_name, drug_name_norm, dosage)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO visit_medications (visit_id, sort_order, drug_name, drug_name_norm, dosage, form)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )
         .map_err(|e| db_err("Không thể chuẩn bị câu lệnh lưu thuốc", e))?;
 
-    for (idx, (drug_name, drug_name_norm, dosage)) in medications.iter().enumerate() {
-        stmt.execute(params![visit_id, idx as i64, drug_name, drug_name_norm, dosage])
+    for (idx, (drug_name, drug_name_norm, dosage, form)) in medications.iter().enumerate() {
+        stmt.execute(params![visit_id, idx as i64, drug_name, drug_name_norm, dosage, form])
             .map_err(|e| db_err("Không thể lưu dòng thuốc", e))?;
     }
     Ok(())
@@ -399,7 +404,7 @@ pub fn get_patient_detail(
     let mut meds_by_visit: HashMap<i64, Vec<MedicationItem>> = HashMap::new();
     let mut med_stmt = conn
         .prepare(
-            "SELECT m.visit_id, m.drug_name, m.dosage
+            "SELECT m.visit_id, m.drug_name, m.dosage, m.form
              FROM visit_medications m
              JOIN visits v ON v.id = m.visit_id
              WHERE v.patient_id = ?1
@@ -414,6 +419,7 @@ pub fn get_patient_detail(
                 MedicationItem {
                     drug_name: row.get(1)?,
                     dosage: row.get(2)?,
+                    form: row.get(3)?,
                 },
             ))
         })
@@ -894,6 +900,15 @@ mod tests {
         MedicationItem {
             drug_name: drug_name.to_string(),
             dosage: dosage.to_string(),
+            form: "TP".to_string(),
+        }
+    }
+
+    fn med_with_form(drug_name: &str, dosage: &str, form: &str) -> MedicationItem {
+        MedicationItem {
+            drug_name: drug_name.to_string(),
+            dosage: dosage.to_string(),
+            form: form.to_string(),
         }
     }
 
@@ -1743,5 +1758,69 @@ mod tests {
             now,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn medication_form_roundtrip_and_validation() {
+        let mut conn = open_in_memory_for_test();
+        let today = d(2026, 12, 29);
+        let now = "2026-12-29T09:00:00";
+
+        let pid = create_patient(
+            &conn,
+            &patient_input("Bé B", "2023-08-15", "Q1", "Lan", "Mẹ", ""),
+            today,
+            now,
+        )
+        .unwrap();
+
+        // Reject invalid form
+        assert!(create_visit(
+            &mut conn,
+            &visit_input(
+                pid,
+                "2026-12-29",
+                "new",
+                None,
+                "Ho",
+                None,
+                None,
+                vec![med_with_form("Prospan", "2.5ml", "chai")],
+            ),
+            now,
+        )
+        .is_err());
+
+        // Blank form defaults to TP; all valid forms persist cleanly
+        let vid = create_visit(
+            &mut conn,
+            &visit_input(
+                pid,
+                "2026-12-29",
+                "new",
+                None,
+                "Ho",
+                Some(5),
+                None,
+                vec![
+                    med_with_form("Augmentin", "Sáng 1/2, chiều 1/2", ""),
+                    med_with_form("Hapacol", "1 khi sốt", "gói"),
+                    med_with_form("Zyrtec", "1 tối", "viên"),
+                    med_with_form("Enterogermina", "1 sáng", "ống"),
+                    med_with_form("Prospan", "2.5ml x 3", "siro"),
+                ],
+            ),
+            now,
+        )
+        .unwrap();
+
+        let detail = get_patient_detail(&conn, pid, today).unwrap();
+        assert_eq!(detail.visits[0].id, vid);
+        let forms: Vec<&str> = detail.visits[0]
+            .medications
+            .iter()
+            .map(|m| m.form.as_str())
+            .collect();
+        assert_eq!(forms, vec!["TP", "gói", "viên", "ống", "siro"]);
     }
 }

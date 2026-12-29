@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { formatIsoToDdMmYyyy, parseDdMmYyyy } from "../utils/date";
+import {
+  autoPadDateTyping,
+  formatIsoToDdMmYyyy,
+  isFullFourDigitYearDate,
+  parseDdMmYyyy,
+} from "../utils/date";
 
 export interface DateInputProps {
   valueIso: string;
@@ -29,6 +34,7 @@ export function DateInput({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
+  const lastCommittedIsoRef = useRef<string>(valueIso);
   const onValidationErrorRef = useRef(onValidationError);
   onValidationErrorRef.current = onValidationError;
 
@@ -38,7 +44,10 @@ export function DateInput({
   }
 
   useEffect(() => {
-    setText(formatIsoToDdMmYyyy(valueIso));
+    if (valueIso !== lastCommittedIsoRef.current) {
+      lastCommittedIsoRef.current = valueIso;
+      setText(formatIsoToDdMmYyyy(valueIso));
+    }
     if (valueIso && maxIso && valueIso > maxIso) {
       const msg = `Ngày không được vượt quá ${formatIsoToDdMmYyyy(maxIso)}`;
       setErrorMsg(msg);
@@ -58,6 +67,7 @@ export function DateInput({
         reportError(null);
       }
       if (valueIso !== "") {
+        lastCommittedIsoRef.current = "";
         onChangeIso("");
       }
       return;
@@ -66,12 +76,14 @@ export function DateInput({
     const parsed = parseDdMmYyyy(trimmed);
     if (!parsed) {
       if (isBlur) {
-        reportError("Ngày không hợp lệ (định dạng dd/mm/yyyy)");
-      } else if (/^\d{8}$/.test(trimmed) || /^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
+        reportError("Ngày không hợp lệ (vd: 5/8/23 hoặc 05/08/2023)");
+      } else if (isFullFourDigitYearDate(trimmed)) {
         reportError("Ngày không tồn tại trên lịch");
       } else {
         setErrorMsg(null);
-        onValidationErrorRef.current?.("Ngày không hợp lệ (định dạng dd/mm/yyyy)");
+        onValidationErrorRef.current?.(
+          "Ngày không hợp lệ (vd: 5/8/23 hoặc 05/08/2023)",
+        );
       }
       return;
     }
@@ -82,13 +94,19 @@ export function DateInput({
     }
 
     reportError(null);
-    setText(formatIsoToDdMmYyyy(parsed));
+    // Autofill full dd/mm/yyyy immediately when a 4-digit year is complete or on blur/Enter,
+    // without hijacking the text box while the user may still be typing digits 3–4 of a year.
+    if (isBlur || isFullFourDigitYearDate(trimmed)) {
+      setText(formatIsoToDdMmYyyy(parsed));
+    }
+    lastCommittedIsoRef.current = parsed;
     if (parsed !== valueIso) {
       onChangeIso(parsed);
     }
   }
 
-  function handleTextChange(nextText: string) {
+  function handleTextChange(rawNextText: string) {
+    const nextText = autoPadDateTyping(text, rawNextText);
     setText(nextText);
     validateAndCommit(nextText, false);
   }
@@ -98,6 +116,7 @@ export function DateInput({
       setText("");
       reportError(required ? "Vui lòng nhập ngày" : null);
       if (valueIso !== "") {
+        lastCommittedIsoRef.current = "";
         onChangeIso("");
       }
       return;
@@ -108,6 +127,7 @@ export function DateInput({
     }
     reportError(null);
     setText(formatIsoToDdMmYyyy(nextIso));
+    lastCommittedIsoRef.current = nextIso;
     if (nextIso !== valueIso) {
       onChangeIso(nextIso);
     }
@@ -144,6 +164,11 @@ export function DateInput({
           aria-invalid={errorMsg !== null}
           onChange={(e) => handleTextChange(e.target.value)}
           onBlur={() => validateAndCommit(text, true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              validateAndCommit(text, true);
+            }
+          }}
         />
         <button
           type="button"

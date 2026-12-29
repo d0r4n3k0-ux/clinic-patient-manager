@@ -52,9 +52,13 @@ export interface PatientInput {
   notes: string;
 }
 
+export const MEDICATION_FORMS = ["TP", "gói", "viên", "ống", "siro"] as const;
+export type MedicationForm = (typeof MEDICATION_FORMS)[number];
+
 export interface MedicationItem {
   drugName: string;
   dosage: string;
+  form: MedicationForm;
 }
 
 export interface VisitInput {

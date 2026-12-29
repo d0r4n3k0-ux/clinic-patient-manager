@@ -50,17 +50,63 @@ function parseIsoParts(
   return { year, month, day };
 }
 
+function expandTwoDigitYear(yy: number): number {
+  return yy < 40 ? 2000 + yy : 1900 + yy;
+}
+
+export function isFullFourDigitYearDate(raw: string): boolean {
+  const trimmed = raw.trim();
+  return (
+    /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(trimmed) || /^\d{8}$/.test(trimmed)
+  );
+}
+
+export function autoPadDateTyping(prevText: string, nextText: string): string {
+  // Never fight Backspace/Delete or mid-string edits.
+  if (nextText.length <= prevText.length) {
+    return nextText;
+  }
+  if (/^[1-9]\/$/.test(nextText)) {
+    return `0${nextText}`;
+  }
+  const monthSlash = /^(\d{2})\/([1-9])\/$/.exec(nextText);
+  if (monthSlash) {
+    return `${monthSlash[1]}/0${monthSlash[2]}/`;
+  }
+  return nextText;
+}
+
 export function parseDdMmYyyy(input: string): string | null {
   const trimmed = input.trim();
-  const match =
-    /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed) ??
-    /^(\d{2})(\d{2})(\d{4})$/.exec(trimmed);
-  if (!match) {
-    return null;
+  let day: number;
+  let month: number;
+  let year: number;
+
+  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(trimmed);
+  if (slashMatch) {
+    day = Number(slashMatch[1]);
+    month = Number(slashMatch[2]);
+    const rawYear = slashMatch[3];
+    year =
+      rawYear.length === 2
+        ? expandTwoDigitYear(Number(rawYear))
+        : Number(rawYear);
+  } else {
+    const compact8 = /^(\d{2})(\d{2})(\d{4})$/.exec(trimmed);
+    const compact6 = !compact8 ? /^(\d{2})(\d{2})(\d{2})$/.exec(trimmed) : null;
+    if (compact8) {
+      day = Number(compact8[1]);
+      month = Number(compact8[2]);
+      year = Number(compact8[3]);
+    } else if (compact6) {
+      day = Number(compact6[1]);
+      month = Number(compact6[2]);
+      year = expandTwoDigitYear(Number(compact6[3]));
+    } else {
+      return null;
+    }
   }
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
+
   if (!isValidCalendarYmd(year, month, day)) {
     return null;
   }

@@ -1,31 +1,64 @@
 import { describe, expect, it } from "vitest";
 import {
   addDaysIso,
+  autoPadDateTyping,
   formatIsoToDdMmYyyy,
   formatIsoWithWeekdayVi,
   formatWeightVi,
+  isFullFourDigitYearDate,
   parseDdMmYyyy,
   parseWeightInput,
   resolveFollowupOnFieldChange,
   todayIso,
 } from "./date";
 
-describe("parseDdMmYyyy", () => {
-  it("parses valid dd/mm/yyyy and ddmmyyyy strings", () => {
+describe("parseDdMmYyyy & date autofill", () => {
+  it("parses full dd/mm/yyyy, ddmmyyyy, and shorthand dates with month zero-padding and 2-digit year expansion", () => {
     expect(parseDdMmYyyy("15/08/2023")).toBe("2023-08-15");
     expect(parseDdMmYyyy("15082023")).toBe("2023-08-15");
     expect(parseDdMmYyyy(" 29/02/2024 ")).toBe("2024-02-29");
     expect(parseDdMmYyyy("01012026")).toBe("2026-01-01");
+    // Single-digit day/month padding
+    expect(parseDdMmYyyy("15/8/2023")).toBe("2023-08-15");
+    expect(parseDdMmYyyy("5/8/2023")).toBe("2023-08-05");
+    expect(parseDdMmYyyy("5/08/2023")).toBe("2023-08-05");
+    // 2-digit year expansion: <40 -> 20xx, 40..99 (incl. 41..99) -> 19xx
+    expect(parseDdMmYyyy("5/8/00")).toBe("2000-08-05");
+    expect(parseDdMmYyyy("5/8/23")).toBe("2023-08-05");
+    expect(parseDdMmYyyy("15/8/39")).toBe("2039-08-15");
+    expect(parseDdMmYyyy("15/8/40")).toBe("1940-08-15");
+    expect(parseDdMmYyyy("15/8/41")).toBe("1941-08-15");
+    expect(parseDdMmYyyy("15/8/99")).toBe("1999-08-15");
+    expect(parseDdMmYyyy("29/2/24")).toBe("2024-02-29");
+    // Compact 6-digit ddmmyy
+    expect(parseDdMmYyyy("150823")).toBe("2023-08-15");
+    expect(parseDdMmYyyy("050895")).toBe("1995-08-05");
   });
 
   it("rejects invalid calendar dates and malformed inputs", () => {
     expect(parseDdMmYyyy("29/02/2023")).toBeNull();
+    expect(parseDdMmYyyy("29/2/23")).toBeNull();
     expect(parseDdMmYyyy("31/02/2024")).toBeNull();
     expect(parseDdMmYyyy("31/04/2024")).toBeNull();
     expect(parseDdMmYyyy("99/99/2024")).toBeNull();
+    expect(parseDdMmYyyy("0/8/23")).toBeNull();
+    expect(parseDdMmYyyy("15/0/23")).toBeNull();
     expect(parseDdMmYyyy("")).toBeNull();
-    expect(parseDdMmYyyy("15/8/2023")).toBeNull();
     expect(parseDdMmYyyy("2023-08-15")).toBeNull();
+  });
+
+  it("auto-pads single-digit day and month on slash typing without fighting backspace", () => {
+    expect(autoPadDateTyping("5", "5/")).toBe("05/");
+    expect(autoPadDateTyping("05/8", "05/8/")).toBe("05/08/");
+    expect(autoPadDateTyping("15/8", "15/8/")).toBe("15/08/");
+    // Backspace should not re-pad
+    expect(autoPadDateTyping("05/08/", "05/8/")).toBe("05/8/");
+    expect(autoPadDateTyping("15/08", "15/0")).toBe("15/0");
+    // Full 4-digit year detection
+    expect(isFullFourDigitYearDate("15/8/2023")).toBe(true);
+    expect(isFullFourDigitYearDate("15082023")).toBe(true);
+    expect(isFullFourDigitYearDate("15/8/23")).toBe(false);
+    expect(isFullFourDigitYearDate("150823")).toBe(false);
   });
 });
 

@@ -5,6 +5,9 @@ use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 pub const GUARDIAN_RELATIONS: [&str; 8] =
     ["Ba", "Mẹ", "Anh", "Chị", "Ông", "Bà", "Cô", "Chưa xác định"];
 
+pub const MEDICATION_FORMS: [&str; 5] = ["TP", "gói", "viên", "ống", "siro"];
+pub const DEFAULT_MEDICATION_FORM: &str = "TP";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgeInfo {
@@ -90,6 +93,18 @@ pub fn validate_guardian_relation(relation: &str) -> Result<&'static str, String
         .copied()
         .find(|&valid| valid == relation)
         .ok_or_else(|| "Quan hệ người giám hộ không hợp lệ".to_string())
+}
+
+pub fn validate_medication_form(form: &str) -> Result<&'static str, String> {
+    let trimmed = form.trim();
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_MEDICATION_FORM);
+    }
+    MEDICATION_FORMS
+        .iter()
+        .copied()
+        .find(|&valid| valid == trimmed)
+        .ok_or_else(|| "Dạng thuốc không hợp lệ".to_string())
 }
 
 pub fn compute_followup_date(
@@ -203,6 +218,13 @@ mod tests {
 
         assert_eq!(validate_guardian_relation("Mẹ"), Ok("Mẹ"));
         assert!(validate_guardian_relation("Chú").is_err());
+
+        assert_eq!(validate_medication_form(""), Ok("TP"));
+        assert_eq!(validate_medication_form("  "), Ok("TP"));
+        for form in ["TP", "gói", "viên", "ống", "siro"] {
+            assert_eq!(validate_medication_form(form), Ok(form));
+        }
+        assert!(validate_medication_form("chai").is_err());
 
         assert_eq!(parse_iso_date("2026-12-29"), Ok(d(2026, 12, 29)));
         assert!(parse_iso_date("2026-02-30").is_err());

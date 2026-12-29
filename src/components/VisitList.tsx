@@ -205,6 +205,7 @@ export function VisitList({
                               <th className="col-stt">STT</th>
                               <th className="col-drug">Tên thuốc</th>
                               <th className="col-dosage">Liều lượng sử dụng</th>
+                              <th className="col-form">Dạng thuốc</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -215,6 +216,7 @@ export function VisitList({
                                 <td className="col-dosage">
                                   {med.dosage || "—"}
                                 </td>
+                                <td className="col-form">{med.form || "TP"}</td>
                               </tr>
                             ))}
                           </tbody>
