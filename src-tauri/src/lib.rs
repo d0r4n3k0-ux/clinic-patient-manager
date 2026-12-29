@@ -1,5 +1,6 @@
 pub mod db;
 pub mod domain;
+pub mod repo;
 pub mod storage;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
