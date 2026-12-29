@@ -60,6 +60,12 @@ export function TopBar({ status, switchingDir, onChangeDir }: TopBarProps) {
         </div>
       </div>
 
+      {status.backupWarning && (
+        <div className="conflict-banner" role="alert">
+          <strong>Cảnh báo sao lưu:</strong> {status.backupWarning}
+        </div>
+      )}
+
       {status.conflictFiles.length > 0 && (
         <div className="conflict-banner" role="alert">
           <strong>Cảnh báo xung đột OneDrive:</strong> Phát hiện file bản sao{" "}

@@ -290,6 +290,7 @@ export default function App() {
           readOnly: false,
           lockInfo: null,
           conflictFiles: [],
+          backupWarning: null,
           errorMessage: bootError,
         }}
         onStatusChange={applyStorageStatus}
@@ -307,6 +308,7 @@ export default function App() {
             readOnly: false,
             lockInfo: null,
             conflictFiles: [],
+            backupWarning: null,
             errorMessage: null,
           }
         }

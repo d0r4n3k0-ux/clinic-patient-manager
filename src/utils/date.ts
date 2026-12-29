@@ -145,7 +145,7 @@ function parsePositiveInt(raw: string): number | null {
     return null;
   }
   const n = Number(trimmed);
-  return Number.isSafeInteger(n) && n > 0 ? n : null;
+  return Number.isSafeInteger(n) && n >= 1 && n <= 3650 ? n : null;
 }
 
 export function resolveFollowupOnFieldChange(

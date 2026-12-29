@@ -43,14 +43,14 @@ export function PatientSidebar({
   }, [filter.search]);
 
   useEffect(() => {
-    const current = filter.search ?? "";
-    if (searchText === current) {
+    const normalized = searchText.trim() === "" ? null : searchText;
+    if (normalized === (filter.search ?? null)) {
       return;
     }
     const timer = setTimeout(() => {
       onFilterChange({
         ...filter,
-        search: searchText.trim() === "" ? null : searchText,
+        search: normalized,
       });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);

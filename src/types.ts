@@ -33,6 +33,7 @@ export interface StorageStatus {
   readOnly: boolean;
   lockInfo: LockInfo | null;
   conflictFiles: string[];
+  backupWarning: string | null;
   errorMessage: string | null;
 }
 

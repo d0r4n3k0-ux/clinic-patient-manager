@@ -25,6 +25,7 @@ pub struct StorageStatus {
     pub read_only: bool,
     pub lock_info: Option<LockInfo>,
     pub conflict_files: Vec<String>,
+    pub backup_warning: Option<String>,
     pub error_message: Option<String>,
 }
 
@@ -36,6 +37,7 @@ impl StorageStatus {
             read_only: false,
             lock_info: None,
             conflict_files: Vec::new(),
+            backup_warning: None,
             error_message: None,
         }
     }
@@ -52,6 +54,7 @@ impl StorageStatus {
             read_only: false,
             lock_info,
             conflict_files,
+            backup_warning: None,
             error_message: Some(message),
         }
     }
@@ -148,6 +151,7 @@ impl SessionService {
                         read_only: false,
                         lock_info: Some(info),
                         conflict_files,
+                        backup_warning: None,
                         error_message: None,
                     };
                     self.last_status = status.clone();
@@ -190,6 +194,7 @@ impl SessionService {
                             read_only: true,
                             lock_info: current_lock,
                             conflict_files,
+                            backup_warning: None,
                             error_message: None,
                         };
                         self.last_status = status.clone();
@@ -230,9 +235,14 @@ impl SessionService {
             }
         };
 
-        if let Err(err) = ensure_daily_backup(&conn, &backups_dir, today, DAILY_BACKUP_KEEP) {
-            eprintln!("Cảnh báo sao lưu hàng ngày thất bại: {err}");
-        }
+        let backup_warning = match ensure_daily_backup(&conn, &backups_dir, today, DAILY_BACKUP_KEEP) {
+            Ok(_) => None,
+            Err(err) => {
+                let msg = format!("Sao lưu tự động hàng ngày thất bại: {err}");
+                eprintln!("{msg}");
+                Some(msg)
+            }
+        };
 
         if let Err(err) = save_config(
             &self.config_dir,
@@ -256,6 +266,7 @@ impl SessionService {
             read_only: false,
             lock_info: Some(lock),
             conflict_files,
+            backup_warning,
             error_message: None,
         };
         self.last_status = status.clone();
@@ -794,5 +805,42 @@ mod tests {
 
         let age_ref = preview_age_with_today("2026-11-29", Some("2026-12-10"), today()).unwrap();
         assert_eq!(age_ref.display, "11 ngày tuổi");
+    }
+
+    #[test]
+    fn daily_backup_failure_populates_backup_warning_and_serializes_camel_case() {
+        let cfg_dir = TempDir::new().unwrap();
+        let data_dir = TempDir::new().unwrap();
+        // Place a regular file where the backups directory should be created so daily backup fails.
+        fs::write(data_dir.path().join("backups"), b"not-a-directory").unwrap();
+
+        let mut svc = SessionService::new(cfg_dir.path().to_path_buf(), "PC-BK".to_string(), 7777);
+        let dir_str = data_dir.path().to_string_lossy().into_owned();
+
+        let status = svc
+            .select_data_dir(&dir_str, "normal", today(), now_iso())
+            .unwrap();
+        assert_eq!(status.status, "ready");
+        assert!(!status.read_only);
+        let warning = status
+            .backup_warning
+            .as_deref()
+            .expect("backup_warning must be populated when daily backup fails");
+        assert!(warning.contains("Sao lưu tự động hàng ngày thất bại"));
+        assert!(warning.contains("Không thể tạo thư mục sao lưu"));
+
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["backupWarning"], warning);
+
+        svc.close_session();
+        assert!(svc.get_storage_status().backup_warning.is_none());
+
+        fs::remove_file(data_dir.path().join("backups")).unwrap();
+        let healthy = svc
+            .select_data_dir(&dir_str, "normal", today(), now_iso())
+            .unwrap();
+        assert_eq!(healthy.status, "ready");
+        assert!(healthy.backup_warning.is_none());
+        svc.close_session();
     }
 }

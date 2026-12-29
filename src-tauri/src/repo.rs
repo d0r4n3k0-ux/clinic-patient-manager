@@ -194,10 +194,16 @@ fn validate_visit_input(conn: &Connection, input: &VisitInput) -> Result<Validat
 
     let weight_kg = validate_weight_kg(input.weight_kg)?;
     let computed_followup = compute_followup_date(visit_date, input.treatment_days)?;
-    let followup_date = match input.followup_date.as_deref().map(str::trim) {
-        Some(s) if !s.is_empty() => Some(format_date(parse_iso_date(s)?)),
-        _ => computed_followup.map(format_date),
+    let followup_date_parsed = match input.followup_date.as_deref().map(str::trim) {
+        Some(s) if !s.is_empty() => Some(parse_iso_date(s)?),
+        _ => computed_followup,
     };
+    if let Some(fd) = followup_date_parsed {
+        if fd < visit_date {
+            return Err("Ngày tái khám không thể nhỏ hơn ngày khám".to_string());
+        }
+    }
+    let followup_date = followup_date_parsed.map(format_date);
 
     let medications = input
         .medications
@@ -1648,5 +1654,94 @@ mod tests {
             suggest_drugs(&conn, "", 10).unwrap(),
             vec!["Paracetamol", "Azithromycin"]
         );
+    }
+
+    #[test]
+    fn followup_date_must_not_precede_visit_date() {
+        let mut conn = open_in_memory_for_test();
+        let today = d(2026, 12, 29);
+        let now = "2026-12-29T09:00:00";
+
+        let pid = create_patient(
+            &conn,
+            &patient_input("Bé Nam", "2023-01-01", "Q1", "Lan", "Mẹ", ""),
+            today,
+            now,
+        )
+        .unwrap();
+
+        let err_create = create_visit(
+            &mut conn,
+            &visit_input(
+                pid,
+                "2026-12-29",
+                "new",
+                None,
+                "Sốt",
+                None,
+                Some("2026-01-03"),
+                vec![],
+            ),
+            now,
+        )
+        .unwrap_err();
+        assert!(err_create.contains("Ngày tái khám không thể nhỏ hơn ngày khám"));
+
+        let vid = create_visit(
+            &mut conn,
+            &visit_input(
+                pid,
+                "2026-12-29",
+                "new",
+                None,
+                "Sốt",
+                None,
+                Some("2026-12-29"),
+                vec![],
+            ),
+            now,
+        )
+        .unwrap();
+
+        let err_update = update_visit(
+            &mut conn,
+            vid,
+            &visit_input(
+                pid,
+                "2026-12-29",
+                "new",
+                None,
+                "Sốt",
+                None,
+                Some("2026-12-28"),
+                vec![],
+            ),
+            now,
+        )
+        .unwrap_err();
+        assert!(err_update.contains("Ngày tái khám không thể nhỏ hơn ngày khám"));
+        assert_eq!(
+            get_patient_detail(&conn, pid, today).unwrap().visits[0]
+                .followup_date
+                .as_deref(),
+            Some("2026-12-29")
+        );
+
+        update_visit(
+            &mut conn,
+            vid,
+            &visit_input(
+                pid,
+                "2026-12-30",
+                "new",
+                None,
+                "Sốt",
+                None,
+                Some("2026-12-30"),
+                vec![],
+            ),
+            now,
+        )
+        .unwrap();
     }
 }

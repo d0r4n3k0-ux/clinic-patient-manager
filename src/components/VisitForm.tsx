@@ -85,11 +85,21 @@ export function VisitForm({
 
   const weightCheck = parseWeightInput(weightRaw);
   const trimmedDays = followupState.treatmentDays.trim();
+  const parsedDays = /^\d+$/.test(trimmedDays) ? Number(trimmedDays) : NaN;
   const daysValid =
-    trimmedDays === "" || (/^\d+$/.test(trimmedDays) && Number(trimmedDays) > 0);
+    trimmedDays === "" ||
+    (Number.isSafeInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
   const daysError = daysValid
     ? null
-    : "Số ngày uống thuốc phải là số nguyên dương";
+    : "Số ngày uống thuốc phải là số nguyên từ 1 đến 3650";
+  const followupBeforeVisitError =
+    visitDateError === null &&
+    followupDateError === null &&
+    followupState.visitDate !== "" &&
+    followupState.followupDate !== "" &&
+    followupState.followupDate < followupState.visitDate
+      ? "Ngày tái khám không thể nhỏ hơn ngày khám"
+      : null;
   const followupWeekday = followupState.followupDate
     ? formatIsoWithWeekdayVi(followupState.followupDate)
     : "";
@@ -146,6 +156,10 @@ export function VisitForm({
     }
     if (followupDateError !== null) {
       setFormError(followupDateError);
+      return;
+    }
+    if (followupBeforeVisitError !== null) {
+      setFormError(followupBeforeVisitError);
       return;
     }
 
@@ -366,6 +380,11 @@ export function VisitForm({
               <span className="followup-weekday">{followupWeekday}</span>
             )}
           </div>
+          {followupBeforeVisitError && (
+            <div className="field-error" role="alert">
+              {followupBeforeVisitError}
+            </div>
+          )}
         </div>
       </div>
 
@@ -384,6 +403,7 @@ export function VisitForm({
             saving ||
             visitDateError !== null ||
             followupDateError !== null ||
+            followupBeforeVisitError !== null ||
             !weightCheck.valid ||
             !daysValid
           }

@@ -70,7 +70,8 @@ export function DateInput({
       } else if (/^\d{8}$/.test(trimmed) || /^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
         reportError("Ngày không tồn tại trên lịch");
       } else {
-        reportError(null);
+        setErrorMsg(null);
+        onValidationErrorRef.current?.("Ngày không hợp lệ (định dạng dd/mm/yyyy)");
       }
       return;
     }

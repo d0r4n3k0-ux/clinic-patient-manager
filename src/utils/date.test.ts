@@ -142,4 +142,22 @@ describe("resolveFollowupOnFieldChange", () => {
       followupDate: "",
     });
   });
+
+  it("caps treatmentDays auto-calculation to 1..3650", () => {
+    const start = {
+      visitDate: "2026-12-29",
+      treatmentDays: "",
+      followupDate: "",
+    };
+    expect(
+      resolveFollowupOnFieldChange(start, "treatmentDays", "3650")
+        .followupDate,
+    ).toBe("2036-12-26");
+    for (const invalid of ["0", "3651", "99999999999999999999"]) {
+      expect(
+        resolveFollowupOnFieldChange(start, "treatmentDays", invalid)
+          .followupDate,
+      ).toBe("");
+    }
+  });
 });
