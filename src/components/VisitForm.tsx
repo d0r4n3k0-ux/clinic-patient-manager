@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
   MEDICATION_FORMS,
@@ -14,6 +14,7 @@ import {
   resolveFollowupOnFieldChange,
   todayIso,
 } from "../utils/date";
+import { applyDrugEnterShortcut, type MedRow } from "../utils/medication";
 import { AutocompleteInput } from "./AutocompleteInput";
 import { DateInput } from "./DateInput";
 
@@ -24,13 +25,6 @@ export interface VisitFormProps {
   readOnly: boolean;
   onSave: (input: VisitInput) => Promise<void>;
   onCancel: () => void;
-}
-
-interface MedRow {
-  key: number;
-  drugName: string;
-  dosage: string;
-  form: MedicationForm;
 }
 
 function makeInitialRows(
@@ -56,9 +50,18 @@ export function VisitForm({
   onSave,
   onCancel,
 }: VisitFormProps) {
-  const [keySeq, setKeySeq] = useState(
-    () => (initialVisit ? Math.max(initialVisit.medications.length, 1) : 1) + 1,
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const keySeqRef = useRef(
+    (initialVisit ? Math.max(initialVisit.medications.length, 1) : 1) + 1,
   );
+  const medInputRefs = useRef<Map<number, HTMLInputElement>>(new Map());
+  const pendingFocusKeyRef = useRef<number | null>(null);
+
+  function nextRowKey() {
+    const key = keySeqRef.current;
+    keySeqRef.current += 1;
+    return key;
+  }
   const [followupState, setFollowupState] = useState(() => ({
     visitDate: initialVisit?.visitDate ?? todayIso(),
     treatmentDays:
@@ -87,6 +90,18 @@ export function VisitForm({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const focusKey = pendingFocusKeyRef.current;
+    if (focusKey === null) {
+      return;
+    }
+    const targetInput = medInputRefs.current.get(focusKey);
+    if (targetInput) {
+      targetInput.focus();
+      pendingFocusKeyRef.current = null;
+    }
+  }, [medRows]);
+
   const weightCheck = parseWeightInput(weightRaw);
   const trimmedDays = followupState.treatmentDays.trim();
   const parsedDays = /^\d+$/.test(trimmedDays) ? Number(trimmedDays) : NaN;
@@ -109,12 +124,43 @@ export function VisitForm({
     : "";
 
   function handleAddMedRow() {
-    const newKey = keySeq;
-    setKeySeq((prev) => prev + 1);
+    const newKey = nextRowKey();
+    pendingFocusKeyRef.current = newKey;
     setMedRows((prev) => [
       ...prev,
       { key: newKey, drugName: "", dosage: "", form: "TP" },
     ]);
+  }
+
+  function handleDrugEnterShortcut(rowKey: number) {
+    if (readOnly || saving) {
+      return;
+    }
+    const newKey = nextRowKey();
+    setMedRows((prev) => {
+      const { rows, focusedKey } = applyDrugEnterShortcut(prev, rowKey, newKey);
+      if (focusedKey !== null) {
+        pendingFocusKeyRef.current = focusedKey;
+      }
+      return rows;
+    });
+  }
+
+  function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+    if (e.key !== "Enter") {
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      formRef.current?.requestSubmit();
+      return;
+    }
+    // Keep plain Enter from prematurely submitting the prescription when typing in inputs
+    // (textarea keeps newline, buttons keep click, drug name handles quick-add via onEnterCommit).
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "SELECT") {
+      e.preventDefault();
+    }
   }
 
   function handleRemoveMedRow(rowKey: number) {
@@ -219,7 +265,13 @@ export function VisitForm({
   }
 
   return (
-    <form className="visit-form" onSubmit={handleSubmit} noValidate>
+    <form
+      ref={formRef}
+      className="visit-form"
+      onSubmit={handleSubmit}
+      onKeyDown={handleFormKeyDown}
+      noValidate
+    >
       <div className="visit-form-heading">
         {initialVisit ? "Sửa đợt khám" : "Thêm đợt khám mới"}
       </div>
@@ -316,10 +368,18 @@ export function VisitForm({
               <div key={row.key} className="med-row">
                 <AutocompleteInput
                   value={row.drugName}
-                  placeholder="Tên thuốc (gõ để gợi ý)..."
+                  placeholder="Tên thuốc (Enter: liều 2 & thêm dòng)..."
                   disabled={readOnly || saving}
                   ariaLabel={`Tên thuốc dòng ${idx + 1}`}
                   fetchSuggestions={api.suggestDrugs}
+                  inputRef={(el) => {
+                    if (el) {
+                      medInputRefs.current.set(row.key, el);
+                    } else {
+                      medInputRefs.current.delete(row.key);
+                    }
+                  }}
+                  onEnterCommit={() => handleDrugEnterShortcut(row.key)}
                   onChange={(val) => handleDrugNameChange(row.key, val)}
                 />
                 <input
@@ -449,6 +509,9 @@ export function VisitForm({
         >
           Hủy
         </button>
+        <span className="shortcut-hint">
+          Enter ở Tên thuốc: liều 2 &amp; thêm dòng • Shift+Enter: Lưu đợt khám
+        </span>
       </div>
     </form>
   );

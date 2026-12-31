@@ -9,6 +9,8 @@ export interface AutocompleteInputProps {
   disabled?: boolean;
   ariaLabel?: string;
   className?: string;
+  inputRef?: (el: HTMLInputElement | null) => void;
+  onEnterCommit?: () => void;
 }
 
 const DEBOUNCE_MS = 120;
@@ -22,6 +24,8 @@ export function AutocompleteInput({
   disabled = false,
   ariaLabel,
   className,
+  inputRef,
+  onEnterCommit,
 }: AutocompleteInputProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
@@ -86,11 +90,29 @@ export function AutocompleteInput({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && e.shiftKey) {
+      // Let Shift+Enter bubble up to form-level save shortcut.
+      setIsOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+
     if (!isOpen || suggestions.length === 0) {
       if (e.key === "ArrowDown" && suggestions.length > 0) {
         e.preventDefault();
         setIsOpen(true);
         setActiveIndex(0);
+      } else if (
+        e.key === "Enter" &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        onEnterCommit
+      ) {
+        e.preventDefault();
+        clearPendingTimer();
+        requestSeqRef.current += 1;
+        onEnterCommit();
       }
       return;
     }
@@ -112,6 +134,13 @@ export function AutocompleteInput({
         if (activeIndex >= 0 && activeIndex < suggestions.length) {
           e.preventDefault();
           selectItem(suggestions[activeIndex]);
+        } else if (!e.ctrlKey && !e.altKey && !e.metaKey && onEnterCommit) {
+          e.preventDefault();
+          clearPendingTimer();
+          requestSeqRef.current += 1;
+          setIsOpen(false);
+          setActiveIndex(-1);
+          onEnterCommit();
         }
         break;
       case "Escape":
@@ -125,6 +154,7 @@ export function AutocompleteInput({
   return (
     <div className="autocomplete-wrapper">
       <input
+        ref={inputRef}
         id={inputId}
         type="text"
         className={className}

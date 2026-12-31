@@ -938,8 +938,16 @@ code {
 
 .form-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
+}
+
+.shortcut-hint {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 /* ---------- VisitList & VisitForm ---------- */
