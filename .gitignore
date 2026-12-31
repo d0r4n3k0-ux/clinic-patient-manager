@@ -2,6 +2,7 @@
 node_modules/
 dist/
 src-tauri/target/
+src-tauri/gen/schemas/
 
 # Superpowers SDD scratch workspace
 .superpowers/
@@ -10,5 +11,5 @@ src-tauri/target/
 *.db
 *.db-wal
 *.db-shm
-*.lock
+*.db.lock
 backups/

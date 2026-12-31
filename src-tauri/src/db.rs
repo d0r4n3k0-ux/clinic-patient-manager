@@ -1,9 +1,11 @@
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 pub const DB_FILE_NAME: &str = "clinic_data.db";
+const BUSY_TIMEOUT_MS: u64 = 5000;
 
 const FUTURE_VERSION_ERR: &str =
     "Cơ sở dữ liệu thuộc phiên bản mới hơn. Vui lòng cập nhật file ứng dụng mới nhất.";
@@ -148,6 +150,8 @@ pub fn open_and_migrate(
         }
         let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("Không thể mở cơ sở dữ liệu chỉ xem: {e}"))?;
+        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
+            .map_err(|e| format!("Không thể đặt busy_timeout: {e}"))?;
         verify_quick_check(&conn)?;
         let version = read_user_version(&conn)?;
         if version > CURRENT_SCHEMA_VERSION {
@@ -176,6 +180,8 @@ pub fn open_and_migrate(
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
     )
     .map_err(|e| format!("Không thể mở cơ sở dữ liệu: {e}"))?;
+    conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))
+        .map_err(|e| format!("Không thể đặt busy_timeout: {e}"))?;
 
     verify_quick_check(&conn)?;
     let version = read_user_version(&conn)?;
@@ -254,11 +260,15 @@ mod tests {
         let user_version: i32 = conn
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .unwrap();
+        let busy_timeout: i32 = conn
+            .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+            .unwrap();
 
         assert_eq!(journal_mode.to_lowercase(), "delete");
         assert_eq!(synchronous, 2);
         assert_eq!(foreign_keys, 1);
         assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(busy_timeout, BUSY_TIMEOUT_MS as i32);
 
         let mut stmt = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('patient_phones', 'patients', 'visits', 'visit_medications') ORDER BY name")

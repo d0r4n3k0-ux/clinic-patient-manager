@@ -3,11 +3,13 @@ use crate::domain::{
     normalize_phone, normalize_vietnamese, validate_guardian_relation, validate_medication_form,
     validate_weight_kg, DEFAULT_MEDICATION_FORM,
 };
+use crate::repo::{insert_medications, insert_patient_phones};
 use crate::storage::{archive_conflict_file, create_pre_merge_backup, detect_conflict_files};
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -285,6 +287,8 @@ fn read_snapshot(conn: &Connection) -> Result<DbSnapshot, String> {
 fn read_conflict_snapshot(conflict_path: &Path) -> Result<DbSnapshot, String> {
     let conn = Connection::open_with_flags(conflict_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("Không thể mở file xung đột để kiểm tra: {e}"))?;
+    conn.busy_timeout(Duration::from_millis(5000))
+        .map_err(|e| format!("Không thể đặt busy_timeout cho file xung đột: {e}"))?;
     let check: String = conn
         .query_row("PRAGMA quick_check;", [], |r| r.get(0))
         .map_err(|e| format!("File xung đột bị hỏng hoặc không phải SQLite: {e}"))?;
@@ -513,6 +517,38 @@ pub fn preview_conflict_merge(
     })
 }
 
+fn prepare_phones(raw: &[String]) -> Vec<(String, String)> {
+    raw.iter()
+        .filter_map(|phone| {
+            let trimmed = phone.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some((trimmed.to_string(), normalize_phone(trimmed)))
+            }
+        })
+        .collect()
+}
+
+fn prepare_meds(raw: &[RawMed]) -> Vec<(String, String, String, &'static str)> {
+    raw.iter()
+        .filter_map(|m| {
+            let name = m.drug_name.trim();
+            if name.is_empty() {
+                None
+            } else {
+                let form = validate_medication_form(&m.form).unwrap_or(DEFAULT_MEDICATION_FORM);
+                Some((
+                    name.to_string(),
+                    normalize_vietnamese(name),
+                    m.dosage.trim().to_string(),
+                    form,
+                ))
+            }
+        })
+        .collect()
+}
+
 pub fn apply_conflict_merge(
     main_conn: &mut Connection,
     data_dir: &Path,
@@ -563,18 +599,7 @@ pub fn apply_conflict_merge(
         .map_err(|e| format!("Không thể thêm bệnh nhân '{}' khi gộp: {e}", p.full_name))?;
         let new_pid = tx.last_insert_rowid();
         patient_id_by_uid.insert(p.uid.clone(), new_pid);
-        for (idx, phone) in p.phones.iter().enumerate() {
-            let trimmed = phone.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            tx.execute(
-                "INSERT INTO patient_phones (patient_id, sort_order, phone, phone_norm)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![new_pid, idx as i64, trimmed, normalize_phone(trimmed)],
-            )
-            .map_err(|e| format!("Không thể thêm SĐT khi gộp: {e}"))?;
-        }
+        insert_patient_phones(&tx, new_pid, &prepare_phones(&p.phones))?;
     }
 
     for (main_pid, p, _) in &plan.updated_patients {
@@ -614,18 +639,7 @@ pub fn apply_conflict_merge(
                 [main_pid],
             )
             .map_err(|e| format!("Không thể cập nhật SĐT khi gộp: {e}"))?;
-            for (idx, phone) in p.phones.iter().enumerate() {
-                let trimmed = phone.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT INTO patient_phones (patient_id, sort_order, phone, phone_norm)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![main_pid, idx as i64, trimmed, normalize_phone(trimmed)],
-                )
-                .map_err(|e| format!("Không thể lưu SĐT khi gộp: {e}"))?;
-            }
+            insert_patient_phones(&tx, *main_pid, &prepare_phones(&p.phones))?;
         }
     }
 
@@ -659,26 +673,7 @@ pub fn apply_conflict_merge(
         )
         .map_err(|e| format!("Không thể thêm đợt khám ngày {} khi gộp: {e}", v.visit_date))?;
         let new_vid = tx.last_insert_rowid();
-        for (idx, m) in v.medications.iter().enumerate() {
-            let name = m.drug_name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let form = validate_medication_form(&m.form).unwrap_or(DEFAULT_MEDICATION_FORM);
-            tx.execute(
-                "INSERT INTO visit_medications (visit_id, sort_order, drug_name, drug_name_norm, dosage, form)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    new_vid,
-                    idx as i64,
-                    name,
-                    normalize_vietnamese(name),
-                    m.dosage.trim(),
-                    form,
-                ],
-            )
-            .map_err(|e| format!("Không thể thêm dòng thuốc khi gộp: {e}"))?;
-        }
+        insert_medications(&tx, new_vid, &prepare_meds(&v.medications))?;
     }
 
     for (main_vid, _, v, _) in &plan.updated_visits {
@@ -715,26 +710,7 @@ pub fn apply_conflict_merge(
             [main_vid],
         )
         .map_err(|e| format!("Không thể xóa thuốc cũ khi gộp: {e}"))?;
-        for (idx, m) in v.medications.iter().enumerate() {
-            let name = m.drug_name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let form = validate_medication_form(&m.form).unwrap_or(DEFAULT_MEDICATION_FORM);
-            tx.execute(
-                "INSERT INTO visit_medications (visit_id, sort_order, drug_name, drug_name_norm, dosage, form)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    main_vid,
-                    idx as i64,
-                    name,
-                    normalize_vietnamese(name),
-                    m.dosage.trim(),
-                    form,
-                ],
-            )
-            .map_err(|e| format!("Không thể lưu dòng thuốc khi gộp: {e}"))?;
-        }
+        insert_medications(&tx, *main_vid, &prepare_meds(&v.medications))?;
     }
 
     tx.commit()

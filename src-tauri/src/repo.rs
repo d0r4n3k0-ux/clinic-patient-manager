@@ -252,7 +252,7 @@ fn validate_visit_input(conn: &Connection, input: &VisitInput) -> Result<Validat
     })
 }
 
-fn insert_medications(
+pub(crate) fn insert_medications(
     tx: &Transaction<'_>,
     visit_id: i64,
     medications: &[(String, String, String, &'static str)],
@@ -274,7 +274,7 @@ fn insert_medications(
     Ok(())
 }
 
-fn insert_patient_phones(
+pub(crate) fn insert_patient_phones(
     tx: &Transaction<'_>,
     patient_id: i64,
     phones: &[(String, String)],
