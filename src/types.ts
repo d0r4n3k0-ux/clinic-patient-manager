@@ -49,6 +49,7 @@ export interface PatientInput {
   address: string;
   guardianName: string;
   guardianRelation: GuardianRelation;
+  phones: string[];
   notes: string;
 }
 
@@ -88,6 +89,7 @@ export interface PatientSummary {
   address: string;
   guardianName: string;
   guardianRelation: string;
+  phones: string[];
   hasNotes: boolean;
   latestVisitDate: string | null;
   latestFollowupDate: string | null;
@@ -115,6 +117,7 @@ export interface PatientDetail {
   address: string;
   guardianName: string;
   guardianRelation: string;
+  phones: string[];
   notes: string;
   latestWeightKg: number | null;
   latestWeightDate: string | null;

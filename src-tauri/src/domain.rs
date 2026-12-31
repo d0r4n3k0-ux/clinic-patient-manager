@@ -63,6 +63,19 @@ pub fn normalize_vietnamese(input: &str) -> String {
         .join(" ")
 }
 
+pub fn normalize_phone(input: &str) -> String {
+    input.chars().filter(char::is_ascii_digit).collect()
+}
+
+pub fn validate_phone(raw: &str) -> Result<(String, String), String> {
+    let trimmed = raw.trim();
+    let digits = normalize_phone(trimmed);
+    if digits.len() < 3 {
+        return Err("Số điện thoại không hợp lệ (cần ít nhất 3 chữ số)".to_string());
+    }
+    Ok((trimmed.to_string(), digits))
+}
+
 pub fn validate_weight_kg(weight: Option<f64>) -> Result<Option<f64>, String> {
     match weight {
         None => Ok(None),
@@ -225,6 +238,15 @@ mod tests {
             assert_eq!(validate_medication_form(form), Ok(form));
         }
         assert!(validate_medication_form("chai").is_err());
+
+        assert_eq!(normalize_phone("0901 234.567"), "0901234567");
+        assert_eq!(normalize_phone("+84-901-234-567 (Mẹ)"), "84901234567");
+        assert_eq!(
+            validate_phone(" 0901 234 567 "),
+            Ok(("0901 234 567".to_string(), "0901234567".to_string()))
+        );
+        assert!(validate_phone("abc").is_err());
+        assert!(validate_phone("12").is_err());
 
         assert_eq!(parse_iso_date("2026-12-29"), Ok(d(2026, 12, 29)));
         assert!(parse_iso_date("2026-02-30").is_err());

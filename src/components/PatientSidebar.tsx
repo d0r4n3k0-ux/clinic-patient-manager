@@ -87,8 +87,8 @@ export function PatientSidebar({
           <input
             type="text"
             value={searchText}
-            placeholder="Tìm tên, người giám hộ, địa chỉ..."
-            aria-label="Tìm kiếm bệnh nhân"
+            placeholder="Tìm họ tên hoặc số điện thoại..."
+            aria-label="Tìm kiếm theo họ tên bệnh nhân hoặc số điện thoại"
             onChange={(e) => setSearchText(e.target.value)}
           />
           {searchText !== "" && (
@@ -225,6 +225,11 @@ export function PatientSidebar({
                     </>
                   )}
                 </div>
+                {p.phones.length > 0 && (
+                  <div className="patient-item-meta patient-item-phones">
+                    SĐT: {p.phones.join(", ")}
+                  </div>
+                )}
                 {(p.hasNotes || p.latestFollowupDate) && (
                   <div className="patient-item-badges">
                     {p.hasNotes && (

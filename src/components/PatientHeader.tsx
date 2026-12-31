@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
   GUARDIAN_RELATIONS,
@@ -22,6 +22,11 @@ export interface PatientHeaderProps {
   onCancelForm: () => void;
   onSave: (input: PatientInput, editPatientId?: number) => Promise<void>;
   onDelete: (patientId: number) => Promise<void>;
+}
+
+interface PhoneRow {
+  key: number;
+  value: string;
 }
 
 function normalizeRelation(raw: string | undefined): GuardianRelation {
@@ -48,7 +53,14 @@ export function PatientHeader({
   const [guardianName, setGuardianName] = useState("");
   const [guardianRelation, setGuardianRelation] =
     useState<GuardianRelation>("Chưa xác định");
+  const phoneKeyRef = useRef(1);
+  const [phoneRows, setPhoneRows] = useState<PhoneRow[]>([{ key: 0, value: "" }]);
   const [notes, setNotes] = useState("");
+
+  function nextPhoneKey() {
+    phoneKeyRef.current += 1;
+    return phoneKeyRef.current;
+  }
 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -68,6 +80,11 @@ export function PatientHeader({
       setAddress(patient.address);
       setGuardianName(patient.guardianName);
       setGuardianRelation(normalizeRelation(patient.guardianRelation));
+      setPhoneRows(
+        patient.phones.length > 0
+          ? patient.phones.map((value) => ({ key: nextPhoneKey(), value }))
+          : [{ key: nextPhoneKey(), value: "" }],
+      );
       setNotes(patient.notes);
     } else if (mode === "create") {
       setFullName("");
@@ -76,6 +93,7 @@ export function PatientHeader({
       setAddress("");
       setGuardianName("");
       setGuardianRelation("Chưa xác định");
+      setPhoneRows([{ key: nextPhoneKey(), value: "" }]);
       setNotes("");
     }
   }, [mode, patient]);
@@ -116,6 +134,31 @@ export function PatientHeader({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmDeleteOpen, deleting]);
 
+  const invalidPhone = phoneRows.some((row) => {
+    const trimmed = row.value.trim();
+    return trimmed !== "" && trimmed.replace(/\D/g, "").length < 3;
+  });
+
+  function handleAddPhoneRow() {
+    setPhoneRows((prev) => [...prev, { key: nextPhoneKey(), value: "" }]);
+  }
+
+  function handlePhoneChange(rowKey: number, nextValue: string) {
+    setPhoneRows((prev) =>
+      prev.map((row) =>
+        row.key === rowKey ? { ...row, value: nextValue } : row,
+      ),
+    );
+  }
+
+  function handleRemovePhoneRow(rowKey: number) {
+    setPhoneRows((prev) =>
+      prev.length <= 1
+        ? [{ key: nextPhoneKey(), value: "" }]
+        : prev.filter((row) => row.key !== rowKey),
+    );
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (readOnly || saving) {
@@ -135,6 +178,14 @@ export function PatientHeader({
       setFormError("Vui lòng nhập ngày sinh hợp lệ (dd/mm/yyyy).");
       return;
     }
+    if (invalidPhone) {
+      setFormError("Số điện thoại không hợp lệ (cần ít nhất 3 chữ số).");
+      return;
+    }
+
+    const phones = phoneRows
+      .map((row) => row.value.trim())
+      .filter((p) => p !== "");
 
     setSaving(true);
     try {
@@ -145,6 +196,7 @@ export function PatientHeader({
           address: address.trim(),
           guardianName: guardianName.trim(),
           guardianRelation,
+          phones,
           notes: notes.trim(),
         },
         mode === "edit" ? patient?.id : undefined,
@@ -264,6 +316,62 @@ export function PatientHeader({
             </label>
           </div>
 
+          <div className="form-field">
+            <div className="phone-section-header">
+              <span className="form-label">Số điện thoại theo dõi</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                title="Thêm số điện thoại khác"
+                disabled={readOnly || saving}
+                onClick={handleAddPhoneRow}
+              >
+                + Thêm SĐT
+              </button>
+            </div>
+            <div className="phone-rows">
+              {phoneRows.map((row, idx) => {
+                const rowTrimmed = row.value.trim();
+                const rowInvalid =
+                  rowTrimmed !== "" && rowTrimmed.replace(/\D/g, "").length < 3;
+                return (
+                  <div key={row.key} className="phone-row-wrap">
+                    <div className="phone-row">
+                      <input
+                        type="tel"
+                        value={row.value}
+                        placeholder="vd: 0901 234 567"
+                        disabled={readOnly || saving}
+                        aria-label={`Số điện thoại theo dõi ${idx + 1}`}
+                        aria-invalid={rowInvalid}
+                        onChange={(e) =>
+                          handlePhoneChange(row.key, e.target.value)
+                        }
+                      />
+                      {phoneRows.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-icon-danger"
+                          title="Xóa số điện thoại"
+                          aria-label={`Xóa số điện thoại ${idx + 1}`}
+                          disabled={readOnly || saving}
+                          onClick={() => handleRemovePhoneRow(row.key)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                    {rowInvalid && (
+                      <div className="field-error" role="alert">
+                        Số điện thoại không hợp lệ (cần ít nhất 3 chữ số)
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="form-field">
             <span className="form-label">5. Lưu ý / Bệnh nền</span>
             <textarea
@@ -285,7 +393,7 @@ export function PatientHeader({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={readOnly || saving || dobError !== null}
+              disabled={readOnly || saving || dobError !== null || invalidPhone}
             >
               {saving ? "Đang lưu..." : "Lưu"}
             </button>
@@ -363,6 +471,14 @@ export function PatientHeader({
           <span className="info-label">Người giám hộ: </span>
           <span>
             {patient.guardianName || "Chưa nhập"} ({patient.guardianRelation})
+          </span>
+        </div>
+        <div>
+          <span className="info-label">SĐT theo dõi: </span>
+          <span>
+            {patient.phones.length > 0
+              ? patient.phones.join(" • ")
+              : "Chưa nhập"}
           </span>
         </div>
         <div>

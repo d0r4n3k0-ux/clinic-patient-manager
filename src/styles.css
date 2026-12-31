@@ -1168,12 +1168,37 @@ code {
   gap: 12px;
 }
 
-.med-section-header {
+.med-section-header,
+.phone-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 4px;
+}
+
+.phone-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.phone-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.phone-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phone-row input {
+  flex: 1;
+  min-width: 0;
 }
 
 .med-empty-hint {

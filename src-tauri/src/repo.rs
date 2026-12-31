@@ -1,6 +1,6 @@
 use crate::domain::{
-    calculate_age, compute_followup_date, normalize_vietnamese, parse_iso_date,
-    validate_guardian_relation, validate_medication_form, validate_weight_kg,
+    calculate_age, compute_followup_date, normalize_phone, normalize_vietnamese, parse_iso_date,
+    validate_guardian_relation, validate_medication_form, validate_phone, validate_weight_kg,
     DEFAULT_MEDICATION_FORM,
 };
 use chrono::{Datelike, Duration, NaiveDate};
@@ -16,6 +16,8 @@ pub struct PatientInput {
     pub address: String,
     pub guardian_name: String,
     pub guardian_relation: String,
+    #[serde(default)]
+    pub phones: Vec<String>,
     pub notes: String,
 }
 
@@ -65,6 +67,7 @@ pub struct PatientSummary {
     pub address: String,
     pub guardian_name: String,
     pub guardian_relation: String,
+    pub phones: Vec<String>,
     pub has_notes: bool,
     pub latest_visit_date: Option<String>,
     pub latest_followup_date: Option<String>,
@@ -96,6 +99,7 @@ pub struct PatientDetail {
     pub address: String,
     pub guardian_name: String,
     pub guardian_relation: String,
+    pub phones: Vec<String>,
     pub notes: String,
     pub latest_weight_kg: Option<f64>,
     pub latest_weight_date: Option<String>,
@@ -111,6 +115,7 @@ struct ValidatedPatient {
     guardian_name: String,
     guardian_name_norm: String,
     guardian_relation: &'static str,
+    phones: Vec<(String, String)>,
     notes: String,
 }
 
@@ -165,6 +170,14 @@ fn validate_patient_input(
     let guardian_name = input.guardian_name.trim().to_string();
     let notes = input.notes.trim().to_string();
 
+    let mut phones = Vec::new();
+    for raw_phone in &input.phones {
+        if raw_phone.trim().is_empty() {
+            continue;
+        }
+        phones.push(validate_phone(raw_phone)?);
+    }
+
     Ok(ValidatedPatient {
         full_name_norm: normalize_vietnamese(&full_name),
         full_name,
@@ -174,6 +187,7 @@ fn validate_patient_input(
         guardian_name_norm: normalize_vietnamese(&guardian_name),
         guardian_name,
         guardian_relation,
+        phones,
         notes,
     })
 }
@@ -260,6 +274,28 @@ fn insert_medications(
     Ok(())
 }
 
+fn insert_patient_phones(
+    tx: &Transaction<'_>,
+    patient_id: i64,
+    phones: &[(String, String)],
+) -> Result<(), String> {
+    if phones.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = tx
+        .prepare(
+            "INSERT INTO patient_phones (patient_id, sort_order, phone, phone_norm)
+             VALUES (?1, ?2, ?3, ?4)",
+        )
+        .map_err(|e| db_err("Không thể chuẩn bị câu lệnh lưu số điện thoại", e))?;
+
+    for (idx, (phone, phone_norm)) in phones.iter().enumerate() {
+        stmt.execute(params![patient_id, idx as i64, phone, phone_norm])
+            .map_err(|e| db_err("Không thể lưu số điện thoại", e))?;
+    }
+    Ok(())
+}
+
 pub fn create_patient(
     conn: &Connection,
     input: &PatientInput,
@@ -267,7 +303,10 @@ pub fn create_patient(
     now_iso: &str,
 ) -> Result<i64, String> {
     let p = validate_patient_input(input, today)?;
-    conn.execute(
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| db_err("Không thể bắt đầu transaction tạo bệnh nhân", e))?;
+    tx.execute(
         "INSERT INTO patients (
             full_name, full_name_norm, dob,
             address, address_norm,
@@ -290,7 +329,12 @@ pub fn create_patient(
     )
     .map_err(|e| db_err("Không thể tạo hồ sơ bệnh nhân", e))?;
 
-    Ok(conn.last_insert_rowid())
+    let patient_id = tx.last_insert_rowid();
+    insert_patient_phones(&tx, patient_id, &p.phones)?;
+    tx.commit()
+        .map_err(|e| db_err("Không thể commit tạo hồ sơ bệnh nhân", e))?;
+
+    Ok(patient_id)
 }
 
 pub fn update_patient(
@@ -350,6 +394,9 @@ pub fn update_patient(
     if affected == 0 {
         return Err("Không tìm thấy bệnh nhân để cập nhật".to_string());
     }
+    tx.execute("DELETE FROM patient_phones WHERE patient_id = ?1", [id])
+        .map_err(|e| db_err("Không thể cập nhật danh sách số điện thoại", e))?;
+    insert_patient_phones(&tx, id, &p.phones)?;
     tx.commit()
         .map_err(|e| db_err("Không thể commit cập nhật hồ sơ bệnh nhân", e))?;
     Ok(())
@@ -400,6 +447,19 @@ pub fn get_patient_detail(
 
     let dob_date = parse_iso_date(&dob)?;
     let age_display = calculate_age(dob_date, today)?.display;
+
+    let mut phone_stmt = conn
+        .prepare(
+            "SELECT phone FROM patient_phones
+             WHERE patient_id = ?1
+             ORDER BY sort_order ASC, id ASC",
+        )
+        .map_err(|e| db_err("Không thể đọc số điện thoại bệnh nhân", e))?;
+    let phones: Vec<String> = phone_stmt
+        .query_map([id], |row| row.get::<_, String>(0))
+        .map_err(|e| db_err("Không thể truy vấn số điện thoại bệnh nhân", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| db_err("Không thể đọc dòng số điện thoại", e))?;
 
     let mut meds_by_visit: HashMap<i64, Vec<MedicationItem>> = HashMap::new();
     let mut med_stmt = conn
@@ -487,6 +547,7 @@ pub fn get_patient_detail(
         address,
         guardian_name,
         guardian_relation,
+        phones,
         notes,
         latest_weight_kg,
         latest_weight_date,
@@ -504,16 +565,22 @@ pub fn list_patients(
 
     if let Some(raw_search) = &filter.search {
         let norm = normalize_vietnamese(raw_search);
+        let phone_digits = normalize_phone(raw_search);
+        let has_letters = raw_search.chars().any(char::is_alphabetic);
         if !norm.is_empty() {
-            let pattern = format!("%{}%", escape_like(&norm));
-            clauses.push(
-                "(p.full_name_norm LIKE ? ESCAPE '\\' \
-                  OR p.guardian_name_norm LIKE ? ESCAPE '\\' \
-                  OR p.address_norm LIKE ? ESCAPE '\\')",
-            );
-            params.push(Value::Text(pattern.clone()));
-            params.push(Value::Text(pattern.clone()));
-            params.push(Value::Text(pattern));
+            let name_pattern = format!("%{}%", escape_like(&norm));
+            if !phone_digits.is_empty() && !has_letters {
+                let phone_pattern = format!("%{}%", escape_like(&phone_digits));
+                clauses.push(
+                    "(p.full_name_norm LIKE ? ESCAPE '\\' \
+                      OR EXISTS (SELECT 1 FROM patient_phones pp WHERE pp.patient_id = p.id AND pp.phone_norm LIKE ? ESCAPE '\\'))",
+                );
+                params.push(Value::Text(name_pattern));
+                params.push(Value::Text(phone_pattern));
+            } else {
+                clauses.push("p.full_name_norm LIKE ? ESCAPE '\\'");
+                params.push(Value::Text(name_pattern));
+            }
         }
     }
 
@@ -631,6 +698,21 @@ pub fn list_patients(
         })
         .map_err(|e| db_err("Không thể truy vấn danh sách bệnh nhân", e))?;
 
+    let mut phones_by_patient: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut phone_stmt = conn
+        .prepare(
+            "SELECT patient_id, phone FROM patient_phones
+             ORDER BY patient_id, sort_order ASC, id ASC",
+        )
+        .map_err(|e| db_err("Không thể chuẩn bị truy vấn số điện thoại", e))?;
+    let phone_rows = phone_stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| db_err("Không thể truy vấn số điện thoại", e))?;
+    for row in phone_rows {
+        let (patient_id, phone) = row.map_err(|e| db_err("Không thể đọc số điện thoại", e))?;
+        phones_by_patient.entry(patient_id).or_default().push(phone);
+    }
+
     let mut result = Vec::new();
     for row in rows {
         let (
@@ -646,6 +728,7 @@ pub fn list_patients(
             latest_weight_kg,
         ) = row.map_err(|e| db_err("Không thể đọc dòng bệnh nhân", e))?;
         let age_display = calculate_age(parse_iso_date(&dob)?, today)?.display;
+        let phones = phones_by_patient.remove(&id).unwrap_or_default();
         result.push(PatientSummary {
             id,
             full_name,
@@ -654,6 +737,7 @@ pub fn list_patients(
             address,
             guardian_name,
             guardian_relation,
+            phones,
             has_notes,
             latest_visit_date,
             latest_followup_date,
@@ -892,6 +976,7 @@ mod tests {
             address: address.to_string(),
             guardian_name: guardian_name.to_string(),
             guardian_relation: guardian_relation.to_string(),
+            phones: Vec::new(),
             notes: notes.to_string(),
         }
     }
@@ -1235,41 +1320,48 @@ mod tests {
     }
 
     #[test]
-    fn search_accent_insensitive_across_name_guardian_address() {
+    fn search_limited_to_patient_name_and_phones() {
         let conn = open_in_memory_for_test();
         let today = d(2026, 12, 29);
         let now = "2026-12-29T09:00:00";
 
-        let p1 = create_patient(
-            &conn,
-            &patient_input(
-                "Nguyễn Minh Anh",
-                "2023-08-15",
-                "100% Bình Thạnh",
-                "Trần Thị Lan",
-                "Mẹ",
-                "",
-            ),
-            today,
-            now,
-        )
-        .unwrap();
-        create_patient(
-            &conn,
-            &patient_input(
-                "Lê Hoàng Nam",
-                "2022-05-10",
-                "Quận 1",
-                "Phạm Văn Hùng",
-                "Ba",
-                "",
-            ),
-            today,
-            now,
-        )
-        .unwrap();
+        let mut p1_input = patient_input(
+            "Nguyễn Minh Anh %",
+            "2023-08-15",
+            "100% Bình Thạnh",
+            "Trần Thị Lan",
+            "Mẹ",
+            "",
+        );
+        p1_input.phones = vec![
+            "0901 234 567".to_string(),
+            "0988.777.666".to_string(),
+            "   ".to_string(),
+        ];
+        let p1 = create_patient(&conn, &p1_input, today, now).unwrap();
 
-        for term in ["nguyen minh", "tran thi", "binh thanh", "%"] {
+        let mut p2_input = patient_input(
+            "Bé Bo 2",
+            "2022-05-10",
+            "Quận 1",
+            "Phạm Văn Hùng",
+            "Ba",
+            "",
+        );
+        p2_input.phones = vec!["0912345678".to_string()];
+        let p2 = create_patient(&conn, &p2_input, today, now).unwrap();
+
+        // Patient phones persisted cleanly (blanks stripped)
+        let detail = get_patient_detail(&conn, p1, today).unwrap();
+        assert_eq!(detail.phones, vec!["0901 234 567", "0988.777.666"]);
+
+        // Reject invalid phone (<3 digits)
+        let mut bad_phone = patient_input("Bé Lỗi", "2023-01-01", "", "", "Mẹ", "");
+        bad_phone.phones = vec!["abc".to_string()];
+        assert!(create_patient(&conn, &bad_phone, today, now).is_err());
+
+        // Matches patient name (accent-insensitive, literal %) and any of patient's phones
+        for term in ["nguyen minh", "%", "0901234567", "0901 234", "777-666"] {
             let rows = list_patients(
                 &conn,
                 &PatientFilter {
@@ -1281,13 +1373,27 @@ mod tests {
             .unwrap();
             let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
             assert_eq!(ids, vec![p1], "search term: {term}");
+            assert_eq!(rows[0].phones, vec!["0901 234 567", "0988.777.666"]);
         }
 
-        for wildcard_or_escape in ["_", "\\"] {
+        // Mixed letters+digits ("Bo 2") matches patient name only, not unrelated phones containing "2"
+        let bo_rows = list_patients(
+            &conn,
+            &PatientFilter {
+                search: Some("bo 2".to_string()),
+                ..Default::default()
+            },
+            today,
+        )
+        .unwrap();
+        assert_eq!(bo_rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![p2]);
+
+        // Guardian name & address must NOT match search (restricted to patient name + phone)
+        for excluded in ["tran thi", "binh thanh", "pham van", "quan 1", "_", "\\"] {
             let rows = list_patients(
                 &conn,
                 &PatientFilter {
-                    search: Some(wildcard_or_escape.to_string()),
+                    search: Some(excluded.to_string()),
                     ..Default::default()
                 },
                 today,
@@ -1295,9 +1401,26 @@ mod tests {
             .unwrap();
             assert!(
                 rows.is_empty(),
-                "literal '{wildcard_or_escape}' should not act as LIKE wildcard"
+                "term '{excluded}' must not match guardian/address or act as wildcard"
             );
         }
+
+        // Updating patient replaces phones and deleting cascades patient_phones
+        p1_input.phones = vec!["0933 111 222".to_string()];
+        update_patient(&conn, p1, &p1_input, today, now).unwrap();
+        assert_eq!(
+            get_patient_detail(&conn, p1, today).unwrap().phones,
+            vec!["0933 111 222"]
+        );
+        delete_patient(&conn, p1).unwrap();
+        let remaining_p1_phones: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM patient_phones WHERE patient_id = ?1",
+                [p1],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_p1_phones, 0);
     }
 
     #[test]

@@ -551,6 +551,7 @@ mod tests {
             address: "Quận 1, TP.HCM".to_string(),
             guardian_name: "Nguyễn Thị Lan".to_string(),
             guardian_relation: "Mẹ".to_string(),
+            phones: vec!["0901 234 567".to_string()],
             notes: String::new(),
         }
     }

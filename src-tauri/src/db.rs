@@ -2,7 +2,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::Path;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 pub const DB_FILE_NAME: &str = "clinic_data.db";
 
 const FUTURE_VERSION_ERR: &str =
@@ -95,6 +95,27 @@ fn migrate_v1_to_v2(conn: &mut Connection) -> Result<(), String> {
         .map_err(|e| format!("Không thể commit migration v2: {e}"))
 }
 
+fn migrate_v2_to_v3(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("Không thể bắt đầu transaction migration v3: {e}"))?;
+    tx.execute_batch(
+        "CREATE TABLE patient_phones (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+             sort_order INTEGER NOT NULL,
+             phone TEXT NOT NULL,
+             phone_norm TEXT NOT NULL
+         );
+         CREATE INDEX idx_patient_phones_patient_order ON patient_phones(patient_id, sort_order);
+         CREATE INDEX idx_patient_phones_norm ON patient_phones(phone_norm);
+         PRAGMA user_version = 3;",
+    )
+    .map_err(|e| format!("Không thể áp dụng schema v3: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("Không thể commit migration v3: {e}"))
+}
+
 pub fn open_and_migrate(
     db_path: &Path,
     read_only: bool,
@@ -168,6 +189,9 @@ pub fn open_and_migrate(
     if version < 2 {
         migrate_v1_to_v2(&mut conn)?;
     }
+    if version < 3 {
+        migrate_v2_to_v3(&mut conn)?;
+    }
 
     Ok(conn)
 }
@@ -178,6 +202,7 @@ pub fn open_in_memory_for_test() -> Connection {
         .expect("enable foreign keys");
     migrate_v0_to_v1(&mut conn).expect("migrate schema v1");
     migrate_v1_to_v2(&mut conn).expect("migrate schema v2");
+    migrate_v2_to_v3(&mut conn).expect("migrate schema v3");
     conn
 }
 
@@ -214,14 +239,17 @@ mod tests {
         assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
 
         let mut stmt = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('patients', 'visits', 'visit_medications') ORDER BY name")
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('patient_phones', 'patients', 'visits', 'visit_medications') ORDER BY name")
             .unwrap();
         let tables: Vec<String> = stmt
             .query_map([], |r| r.get(0))
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(tables, vec!["patients", "visit_medications", "visits"]);
+        assert_eq!(
+            tables,
+            vec!["patient_phones", "patients", "visit_medications", "visits"]
+        );
 
         let mut idx_stmt = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%' ORDER BY name")
@@ -236,6 +264,8 @@ mod tests {
             vec![
                 "idx_meds_name_norm",
                 "idx_meds_visit_order",
+                "idx_patient_phones_norm",
+                "idx_patient_phones_patient_order",
                 "idx_patients_address_norm",
                 "idx_patients_guardian_norm",
                 "idx_patients_name_norm",
@@ -377,7 +407,7 @@ mod tests {
         let user_version: i32 = conn
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(user_version, 2);
+        assert_eq!(user_version, CURRENT_SCHEMA_VERSION);
 
         let form: String = conn
             .query_row("SELECT form FROM visit_medications LIMIT 1", [], |r| {
@@ -385,6 +415,15 @@ mod tests {
             })
             .unwrap();
         assert_eq!(form, "TP");
+
+        let phones_table_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='patient_phones'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(phones_table_exists, 1);
 
         let pre_backups: Vec<_> = fs::read_dir(&backups_dir)
             .unwrap()
