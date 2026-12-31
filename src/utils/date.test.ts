@@ -8,6 +8,7 @@ import {
   isFullFourDigitYearDate,
   parseAgeShorthandToDob,
   parseDdMmYyyy,
+  parseTreatmentDays,
   parseWeightInput,
   resolveFollowupOnFieldChange,
   todayIso,
@@ -215,5 +216,31 @@ describe("resolveFollowupOnFieldChange", () => {
           .followupDate,
       ).toBe("");
     }
+  });
+
+  it("rounds x.5 (and x,5) treatmentDays up to x+1 days", () => {
+    expect(parseTreatmentDays("")).toEqual({ valid: true, days: null });
+    expect(parseTreatmentDays("5")).toEqual({ valid: true, days: 5 });
+    expect(parseTreatmentDays("0.5")).toEqual({ valid: true, days: 1 });
+    expect(parseTreatmentDays("0,5")).toEqual({ valid: true, days: 1 });
+    expect(parseTreatmentDays("2.5")).toEqual({ valid: true, days: 3 });
+    expect(parseTreatmentDays("2,5")).toEqual({ valid: true, days: 3 });
+    expect(parseTreatmentDays("3649.5")).toEqual({ valid: true, days: 3650 });
+
+    for (const bad of ["0", "2.3", "2.7", "2.", "-1.5", "3650.5", "abc"]) {
+      expect(parseTreatmentDays(bad).valid).toBe(false);
+    }
+
+    const start = {
+      visitDate: "2026-12-29",
+      treatmentDays: "",
+      followupDate: "",
+    };
+    expect(
+      resolveFollowupOnFieldChange(start, "treatmentDays", "2.5").followupDate,
+    ).toBe("2027-01-01");
+    expect(
+      resolveFollowupOnFieldChange(start, "treatmentDays", "0,5").followupDate,
+    ).toBe("2026-12-30");
   });
 });

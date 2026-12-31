@@ -10,6 +10,7 @@ import {
 } from "../types";
 import {
   formatIsoWithWeekdayVi,
+  parseTreatmentDays,
   parseWeightInput,
   resolveFollowupOnFieldChange,
   todayIso,
@@ -103,14 +104,9 @@ export function VisitForm({
   }, [medRows]);
 
   const weightCheck = parseWeightInput(weightRaw);
-  const trimmedDays = followupState.treatmentDays.trim();
-  const parsedDays = /^\d+$/.test(trimmedDays) ? Number(trimmedDays) : NaN;
-  const daysValid =
-    trimmedDays === "" ||
-    (Number.isSafeInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
-  const daysError = daysValid
-    ? null
-    : "Số ngày uống thuốc phải là số nguyên từ 1 đến 3650";
+  const daysCheck = parseTreatmentDays(followupState.treatmentDays);
+  const daysValid = daysCheck.valid;
+  const daysError = daysCheck.error ?? null;
   const followupBeforeVisitError =
     visitDateError === null &&
     followupDateError === null &&
@@ -250,7 +246,7 @@ export function VisitForm({
         visitType,
         weightKg: weightCheck.value,
         diagnosis: diagnosis.trim(),
-        treatmentDays: trimmedDays === "" ? null : Number(trimmedDays),
+        treatmentDays: daysCheck.days,
         followupDate:
           followupState.followupDate.trim() === ""
             ? null
@@ -425,9 +421,9 @@ export function VisitForm({
           <span className="form-label">Số ngày uống thuốc</span>
           <input
             type="text"
-            inputMode="numeric"
+            inputMode="decimal"
             value={followupState.treatmentDays}
-            placeholder="vd: 5"
+            placeholder="vd: 5 hoặc 2.5"
             disabled={readOnly || saving}
             aria-invalid={!daysValid}
             onChange={(e) =>
@@ -439,6 +435,18 @@ export function VisitForm({
                 ),
               )
             }
+            onBlur={() => {
+              if (
+                daysCheck.valid &&
+                daysCheck.days !== null &&
+                followupState.treatmentDays.trim() !== String(daysCheck.days)
+              ) {
+                setFollowupState((prev) => ({
+                  ...prev,
+                  treatmentDays: String(daysCheck.days),
+                }));
+              }
+            }}
           />
           {daysError && (
             <div className="field-error" role="alert">

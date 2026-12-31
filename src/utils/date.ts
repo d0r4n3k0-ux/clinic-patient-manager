@@ -223,13 +223,33 @@ export interface FollowupFormState {
   followupDate: string;
 }
 
-function parsePositiveInt(raw: string): number | null {
+export function parseTreatmentDays(raw: string): {
+  valid: boolean;
+  days: number | null;
+  error?: string;
+} {
   const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return null;
+  if (trimmed === "") {
+    return { valid: true, days: null };
   }
-  const n = Number(trimmed);
-  return Number.isSafeInteger(n) && n >= 1 && n <= 3650 ? n : null;
+  const match = /^(\d+)([.,]5)?$/.exec(trimmed);
+  if (!match) {
+    return {
+      valid: false,
+      days: null,
+      error: "Số ngày uống thuốc phải là số nguyên hoặc x.5 (vd: 5 hoặc 2.5)",
+    };
+  }
+  const base = Number(match[1]);
+  const rounded = match[2] ? base + 1 : base;
+  if (!Number.isSafeInteger(rounded) || rounded < 1 || rounded > 3650) {
+    return {
+      valid: false,
+      days: null,
+      error: "Số ngày uống thuốc sau làm tròn phải từ 1 đến 3650 ngày",
+    };
+  }
+  return { valid: true, days: rounded };
 }
 
 export function resolveFollowupOnFieldChange(
@@ -245,7 +265,7 @@ export function resolveFollowupOnFieldChange(
     if (nextValue.trim() === "") {
       return { ...prev, treatmentDays: nextValue, followupDate: "" };
     }
-    const days = parsePositiveInt(nextValue);
+    const { days } = parseTreatmentDays(nextValue);
     const computed = days !== null ? addDaysIso(prev.visitDate, days) : null;
     if (computed !== null) {
       return { ...prev, treatmentDays: nextValue, followupDate: computed };
@@ -253,7 +273,7 @@ export function resolveFollowupOnFieldChange(
     return { ...prev, treatmentDays: nextValue };
   }
 
-  const days = parsePositiveInt(prev.treatmentDays);
+  const { days } = parseTreatmentDays(prev.treatmentDays);
   const computed = days !== null ? addDaysIso(nextValue, days) : null;
   if (computed !== null) {
     return { ...prev, visitDate: nextValue, followupDate: computed };
