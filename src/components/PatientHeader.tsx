@@ -204,6 +204,8 @@ export function PatientHeader({
                   id="patient-dob-input"
                   valueIso={dob}
                   maxIso={maxDobIso}
+                  allowAgeShorthand
+                  placeholder="dd/mm/yyyy hoặc 18m / 5y"
                   required
                   disabled={readOnly || saving}
                   ariaLabel="Ngày sinh bệnh nhân"

@@ -3,6 +3,7 @@ import {
   autoPadDateTyping,
   formatIsoToDdMmYyyy,
   isFullFourDigitYearDate,
+  parseAgeShorthandToDob,
   parseDdMmYyyy,
 } from "../utils/date";
 
@@ -10,6 +11,7 @@ export interface DateInputProps {
   valueIso: string;
   onChangeIso: (iso: string) => void;
   maxIso?: string;
+  allowAgeShorthand?: boolean;
   id?: string;
   placeholder?: string;
   required?: boolean;
@@ -22,6 +24,7 @@ export function DateInput({
   valueIso,
   onChangeIso,
   maxIso,
+  allowAgeShorthand = false,
   id,
   placeholder = "dd/mm/yyyy",
   required = false,
@@ -73,17 +76,21 @@ export function DateInput({
       return;
     }
 
-    const parsed = parseDdMmYyyy(trimmed);
+    const ageShorthandIso = allowAgeShorthand
+      ? parseAgeShorthandToDob(trimmed)
+      : null;
+    const parsed = ageShorthandIso ?? parseDdMmYyyy(trimmed);
+    const invalidFormatMsg = allowAgeShorthand
+      ? "Ngày không hợp lệ (vd: 5/8/23, 05/08/2023, 18m hoặc 5y)"
+      : "Ngày không hợp lệ (vd: 5/8/23 hoặc 05/08/2023)";
     if (!parsed) {
       if (isBlur) {
-        reportError("Ngày không hợp lệ (vd: 5/8/23 hoặc 05/08/2023)");
+        reportError(invalidFormatMsg);
       } else if (isFullFourDigitYearDate(trimmed)) {
         reportError("Ngày không tồn tại trên lịch");
       } else {
         setErrorMsg(null);
-        onValidationErrorRef.current?.(
-          "Ngày không hợp lệ (vd: 5/8/23 hoặc 05/08/2023)",
-        );
+        onValidationErrorRef.current?.(invalidFormatMsg);
       }
       return;
     }
@@ -94,9 +101,9 @@ export function DateInput({
     }
 
     reportError(null);
-    // Autofill full dd/mm/yyyy immediately when a 4-digit year is complete or on blur/Enter,
-    // without hijacking the text box while the user may still be typing digits 3–4 of a year.
-    if (isBlur || isFullFourDigitYearDate(trimmed)) {
+    // Autofill full dd/mm/yyyy immediately when a 4-digit year or XXm/XXy suffix is complete,
+    // or on blur/Enter for 2-digit years so typing digits 3–4 of a year isn't hijacked.
+    if (isBlur || ageShorthandIso !== null || isFullFourDigitYearDate(trimmed)) {
       setText(formatIsoToDdMmYyyy(parsed));
     }
     lastCommittedIsoRef.current = parsed;
@@ -155,7 +162,7 @@ export function DateInput({
         <input
           id={id}
           type="text"
-          inputMode="numeric"
+          inputMode={allowAgeShorthand ? "text" : "numeric"}
           value={text}
           placeholder={placeholder}
           required={required}

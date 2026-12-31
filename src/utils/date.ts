@@ -76,6 +76,44 @@ export function autoPadDateTyping(prevText: string, nextText: string): string {
   return nextText;
 }
 
+export function parseAgeShorthandToDob(
+  input: string,
+  referenceIso?: string,
+): string | null {
+  const match = /^(\d+)\s*([mMyY])$/.exec(input.trim());
+  if (!match) {
+    return null;
+  }
+  const amount = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const ref = parseIsoParts(referenceIso ?? todayIso());
+  if (!ref || !Number.isSafeInteger(amount) || amount < 1) {
+    return null;
+  }
+
+  if (unit === "m") {
+    if (amount > 1800) {
+      return null;
+    }
+    const totalMonths = ref.year * 12 + (ref.month - 1) - amount;
+    const year = Math.floor(totalMonths / 12);
+    const month = (totalMonths % 12) + 1;
+    if (year < 1800) {
+      return null;
+    }
+    return `${pad4(year)}-${pad2(month)}-01`;
+  }
+
+  if (amount > 150) {
+    return null;
+  }
+  const year = ref.year - amount;
+  if (year < 1800) {
+    return null;
+  }
+  return `${pad4(year)}-01-01`;
+}
+
 export function parseDdMmYyyy(input: string): string | null {
   const trimmed = input.trim();
   let day: number;

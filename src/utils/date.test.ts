@@ -6,6 +6,7 @@ import {
   formatIsoWithWeekdayVi,
   formatWeightVi,
   isFullFourDigitYearDate,
+  parseAgeShorthandToDob,
   parseDdMmYyyy,
   parseWeightInput,
   resolveFollowupOnFieldChange,
@@ -59,6 +60,28 @@ describe("parseDdMmYyyy & date autofill", () => {
     expect(isFullFourDigitYearDate("15082023")).toBe(true);
     expect(isFullFourDigitYearDate("15/8/23")).toBe(false);
     expect(isFullFourDigitYearDate("150823")).toBe(false);
+  });
+
+  it("converts XXm and XXy age shorthands to normalized DOB (day 1 / month 1)", () => {
+    // Months shorthand: subtract XX months from reference month, normalize day to 01
+    expect(parseAgeShorthandToDob("6m", "2026-12-31")).toBe("2026-06-01");
+    expect(parseAgeShorthandToDob("18M", "2026-12-31")).toBe("2025-06-01");
+    expect(parseAgeShorthandToDob("6m", "2026-03-15")).toBe("2025-09-01");
+    expect(parseAgeShorthandToDob("1m", "2026-01-10")).toBe("2025-12-01");
+    expect(parseAgeShorthandToDob("12 m", "2026-12-31")).toBe("2025-12-01");
+
+    // Years shorthand: subtract XX years from reference year, normalize month & day to 01/01
+    expect(parseAgeShorthandToDob("5y", "2026-12-31")).toBe("2021-01-01");
+    expect(parseAgeShorthandToDob("12Y", "2026-03-15")).toBe("2014-01-01");
+    expect(parseAgeShorthandToDob("1 y", "2026-12-31")).toBe("2025-01-01");
+
+    // Invalid bounds & non-shorthand inputs
+    expect(parseAgeShorthandToDob("0m", "2026-12-31")).toBeNull();
+    expect(parseAgeShorthandToDob("0y", "2026-12-31")).toBeNull();
+    expect(parseAgeShorthandToDob("1801m", "2026-12-31")).toBeNull();
+    expect(parseAgeShorthandToDob("151y", "2026-12-31")).toBeNull();
+    expect(parseAgeShorthandToDob("5d", "2026-12-31")).toBeNull();
+    expect(parseAgeShorthandToDob("15/08/2023", "2026-12-31")).toBeNull();
   });
 });
 
