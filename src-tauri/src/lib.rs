@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod domain;
+pub mod merge;
 pub mod repo;
 pub mod storage;
 
@@ -49,6 +50,8 @@ pub fn run() {
             commands::suggest_addresses,
             commands::suggest_drugs,
             commands::preview_age,
+            commands::preview_conflict_merge,
+            commands::apply_conflict_merge,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

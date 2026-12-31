@@ -162,7 +162,9 @@ pub fn detect_conflict_files(data_dir: &Path) -> Vec<String> {
         let lower = name.to_ascii_lowercase();
         if lower != "clinic_data.db"
             && lower.ends_with(".db")
-            && (lower.starts_with("clinic_data-") || lower.starts_with("clinic_data_"))
+            && (lower.starts_with("clinic_data-")
+                || lower.starts_with("clinic_data_")
+                || lower.starts_with("clinic_data "))
         {
             conflicts.push(name);
         }
@@ -268,6 +270,68 @@ pub fn create_pre_migration_backup(
     fs::copy(db_path, &backup_path)
         .map_err(|e| format!("Không thể sao lưu DB trước migration: {e}"))?;
     Ok(backup_path)
+}
+
+pub fn create_pre_merge_backup(conn: &Connection, backups_dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(backups_dir)
+        .map_err(|e| format!("Không thể tạo thư mục sao lưu trước khi gộp: {e}"))?;
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S");
+    let target_path = backups_dir.join(format!("clinic_data_pre_merge_{timestamp}.db"));
+    let tmp_path = backups_dir.join(format!(
+        ".clinic_data_pre_merge_{timestamp}.{}.tmp",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&tmp_path);
+
+    let backup_res = (|| -> Result<(), String> {
+        let mut dst_conn = Connection::open(&tmp_path)
+            .map_err(|e| format!("Không thể tạo file sao lưu tạm trước khi gộp: {e}"))?;
+        {
+            let backup = Backup::new(conn, &mut dst_conn)
+                .map_err(|e| format!("Không thể khởi tạo sao lưu trước khi gộp: {e}"))?;
+            backup
+                .run_to_completion(100, Duration::from_millis(10), None)
+                .map_err(|e| format!("Sao lưu trước khi gộp thất bại: {e}"))?;
+        }
+        dst_conn
+            .execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")
+            .map_err(|e| format!("Không thể đặt chế độ file đơn cho bản sao lưu gộp: {e}"))?;
+        drop(dst_conn);
+        Ok(())
+    })();
+
+    if let Err(err) = backup_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, &target_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Không thể hoàn tất sao lưu trước khi gộp: {err}"));
+    }
+    Ok(target_path)
+}
+
+pub fn archive_conflict_file(
+    data_dir: &Path,
+    backups_dir: &Path,
+    conflict_filename: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(backups_dir)
+        .map_err(|e| format!("Không thể tạo thư mục backups để lưu file xung đột: {e}"))?;
+    let src_path = data_dir.join(conflict_filename);
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S");
+    let dst_path = backups_dir.join(format!("merged_{timestamp}_{conflict_filename}"));
+    match fs::rename(&src_path, &dst_path) {
+        Ok(()) => Ok(dst_path),
+        Err(_) => {
+            fs::copy(&src_path, &dst_path)
+                .map_err(|e| format!("Không thể sao lưu file xung đột sang backups: {e}"))?;
+            fs::remove_file(&src_path)
+                .map_err(|e| format!("Đã sao lưu nhưng không thể dời file xung đột: {e}"))?;
+            Ok(dst_path)
+        }
+    }
 }
 
 #[cfg(test)]

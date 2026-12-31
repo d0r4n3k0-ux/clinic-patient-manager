@@ -2,7 +2,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::Path;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 pub const DB_FILE_NAME: &str = "clinic_data.db";
 
 const FUTURE_VERSION_ERR: &str =
@@ -116,6 +116,24 @@ fn migrate_v2_to_v3(conn: &mut Connection) -> Result<(), String> {
         .map_err(|e| format!("Không thể commit migration v3: {e}"))
 }
 
+fn migrate_v3_to_v4(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("Không thể bắt đầu transaction migration v4: {e}"))?;
+    tx.execute_batch(
+        "ALTER TABLE patients ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+         UPDATE patients SET uid = 'legacy-p-' || id || '-' || created_at WHERE uid = '';
+         CREATE UNIQUE INDEX idx_patients_uid ON patients(uid);
+         ALTER TABLE visits ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+         UPDATE visits SET uid = 'legacy-v-' || id || '-' || created_at WHERE uid = '';
+         CREATE UNIQUE INDEX idx_visits_uid ON visits(uid);
+         PRAGMA user_version = 4;",
+    )
+    .map_err(|e| format!("Không thể áp dụng schema v4: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("Không thể commit migration v4: {e}"))
+}
+
 pub fn open_and_migrate(
     db_path: &Path,
     read_only: bool,
@@ -192,6 +210,9 @@ pub fn open_and_migrate(
     if version < 3 {
         migrate_v2_to_v3(&mut conn)?;
     }
+    if version < 4 {
+        migrate_v3_to_v4(&mut conn)?;
+    }
 
     Ok(conn)
 }
@@ -203,6 +224,7 @@ pub fn open_in_memory_for_test() -> Connection {
     migrate_v0_to_v1(&mut conn).expect("migrate schema v1");
     migrate_v1_to_v2(&mut conn).expect("migrate schema v2");
     migrate_v2_to_v3(&mut conn).expect("migrate schema v3");
+    migrate_v3_to_v4(&mut conn).expect("migrate schema v4");
     conn
 }
 
@@ -269,14 +291,16 @@ mod tests {
                 "idx_patients_address_norm",
                 "idx_patients_guardian_norm",
                 "idx_patients_name_norm",
+                "idx_patients_uid",
                 "idx_visits_followup",
                 "idx_visits_patient_date",
+                "idx_visits_uid",
             ]
         );
 
         conn.execute(
-            "INSERT INTO patients (full_name, full_name_norm, dob, created_at, updated_at)
-             VALUES ('Bé Minh', 'be minh', '2023-05-10', '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
+            "INSERT INTO patients (uid, full_name, full_name_norm, dob, created_at, updated_at)
+             VALUES ('p-test-1', 'Bé Minh', 'be minh', '2023-05-10', '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
             [],
         )
         .unwrap();
@@ -284,22 +308,22 @@ mod tests {
 
         for invalid_weight in [0.0_f64, -1.0_f64, 301.0_f64] {
             let err = conn.execute(
-                "INSERT INTO visits (patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
-                 VALUES (?1, '2026-12-29', 'new', ?2, '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
+                "INSERT INTO visits (uid, patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
+                 VALUES ('v-invalid', ?1, '2026-12-29', 'new', ?2, '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
                 rusqlite::params![patient_id, invalid_weight],
             );
             assert!(err.is_err(), "weight_kg={invalid_weight} must be rejected");
         }
 
         conn.execute(
-            "INSERT INTO visits (patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
-             VALUES (?1, '2026-12-29', 'new', NULL, '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
+            "INSERT INTO visits (uid, patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
+             VALUES ('v-test-1', ?1, '2026-12-29', 'new', NULL, '2026-12-29T08:00:00', '2026-12-29T08:00:00')",
             [patient_id],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO visits (patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
-             VALUES (?1, '2026-12-30', 'followup', 14.5, '2026-12-30T08:00:00', '2026-12-30T08:00:00')",
+            "INSERT INTO visits (uid, patient_id, visit_date, visit_type, weight_kg, created_at, updated_at)
+             VALUES ('v-test-2', ?1, '2026-12-30', 'followup', 14.5, '2026-12-30T08:00:00', '2026-12-30T08:00:00')",
             [patient_id],
         )
         .unwrap();
@@ -424,6 +448,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(phones_table_exists, 1);
+
+        let patient_uid: String = conn
+            .query_row("SELECT uid FROM patients LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let visit_uid: String = conn
+            .query_row("SELECT uid FROM visits LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(patient_uid, "legacy-p-1-2026-12-29T08:00:00");
+        assert_eq!(visit_uid, "legacy-v-1-2026-12-29T08:00:00");
 
         let pre_backups: Vec<_> = fs::read_dir(&backups_dir)
             .unwrap()

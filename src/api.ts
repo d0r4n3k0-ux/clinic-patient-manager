@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AgeInfo,
+  ConflictMergePreview,
+  ConflictMergeResult,
   PatientDetail,
   PatientFilter,
   PatientInput,
@@ -82,6 +84,22 @@ function previewAge(
   return invoke<AgeInfo>("preview_age", { dob, referenceDate });
 }
 
+function previewConflictMerge(
+  conflictFilename: string,
+): Promise<ConflictMergePreview> {
+  return invoke<ConflictMergePreview>("preview_conflict_merge", {
+    conflictFilename,
+  });
+}
+
+function applyConflictMerge(
+  conflictFilename: string,
+): Promise<ConflictMergeResult> {
+  return invoke<ConflictMergeResult>("apply_conflict_merge", {
+    conflictFilename,
+  });
+}
+
 export const api = {
   pickDirectory,
   initStorage,
@@ -98,4 +116,6 @@ export const api = {
   suggestAddresses,
   suggestDrugs,
   previewAge,
+  previewConflictMerge,
+  applyConflictMerge,
 };

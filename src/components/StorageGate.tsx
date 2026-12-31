@@ -76,6 +76,11 @@ export function StorageGate({ status, onStatusChange }: StorageGateProps) {
               <code>OneDrive\PhongKhamData</code>). Nếu thư mục chưa có dữ liệu,
               ứng dụng sẽ tự tạo mới.
             </p>
+            <p className="gate-note">
+              Mẹo tránh mất kết nối khi rớt mạng: chuột phải vào thư mục dữ liệu
+              trong OneDrive → chọn{" "}
+              <strong>Always keep on this device (Luôn giữ trên thiết bị này)</strong>.
+            </p>
             <div className="gate-actions">
               <button
                 type="button"

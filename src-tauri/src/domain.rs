@@ -1,6 +1,28 @@
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+
+static UID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub fn generate_uid(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = UID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default();
+    let mut hasher = DefaultHasher::new();
+    host.hash(&mut hasher);
+    let host_tag = (hasher.finish() & 0xffff_ffff) as u32;
+    format!("{prefix}-{host_tag:08x}-{pid:x}-{nanos:x}-{seq:x}")
+}
 
 pub const GUARDIAN_RELATIONS: [&str; 8] =
     ["Ba", "Mẹ", "Anh", "Chị", "Ông", "Bà", "Cô", "Chưa xác định"];

@@ -123,3 +123,50 @@ export interface PatientDetail {
   latestWeightDate: string | null;
   visits: VisitDetail[];
 }
+
+export interface MergePatientItem {
+  fullName: string;
+  dob: string;
+  visitCount: number;
+}
+
+export interface MergePatientUpdate {
+  fullName: string;
+  dob: string;
+  conflictUpdatedAt: string;
+  mainUpdatedAt: string;
+}
+
+export interface MergeVisitItem {
+  patientName: string;
+  visitDate: string;
+  diagnosis: string;
+}
+
+export interface MergeVisitUpdate {
+  patientName: string;
+  visitDate: string;
+  diagnosis: string;
+  conflictUpdatedAt: string;
+  mainUpdatedAt: string;
+}
+
+export interface ConflictMergePreview {
+  conflictFilename: string;
+  newPatients: MergePatientItem[];
+  updatedPatients: MergePatientUpdate[];
+  newVisits: MergeVisitItem[];
+  updatedVisits: MergeVisitUpdate[];
+  unchangedOrOlderCount: number;
+}
+
+export interface ConflictMergeResult {
+  conflictFilename: string;
+  addedPatients: number;
+  updatedPatients: number;
+  addedVisits: number;
+  updatedVisits: number;
+  backupFile: string;
+  archivedConflictFile: string;
+  remainingConflicts: string[];
+}

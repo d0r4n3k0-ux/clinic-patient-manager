@@ -1,5 +1,6 @@
 use crate::db::{open_and_migrate, DB_FILE_NAME};
 use crate::domain::{calculate_age, parse_iso_date, AgeInfo};
+use crate::merge::{self, ConflictMergePreview, ConflictMergeResult};
 use crate::repo::{
     self, PatientDetail, PatientFilter, PatientInput, PatientSummary, VisitInput,
 };
@@ -389,6 +390,34 @@ impl SessionService {
     pub fn suggest_drugs(&self, query: &str) -> Result<Vec<String>, String> {
         repo::suggest_drugs(self.require_conn()?, query, SUGGEST_LIMIT)
     }
+
+    pub fn preview_conflict_merge(
+        &self,
+        conflict_filename: &str,
+    ) -> Result<ConflictMergePreview, String> {
+        let data_dir = self
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| "Chưa mở thư mục dữ liệu.".to_string())?;
+        let conn = self.require_conn()?;
+        merge::preview_conflict_merge(conn, data_dir, conflict_filename)
+    }
+
+    pub fn apply_conflict_merge(
+        &mut self,
+        conflict_filename: &str,
+    ) -> Result<ConflictMergeResult, String> {
+        let data_dir = self
+            .data_dir
+            .clone()
+            .ok_or_else(|| "Chưa mở thư mục dữ liệu.".to_string())?;
+        let backups_dir = data_dir.join("backups");
+        let conn = self.require_writable_conn()?;
+        let result = merge::apply_conflict_merge(conn, &data_dir, &backups_dir, conflict_filename)?;
+        self.conflict_files = result.remaining_conflicts.clone();
+        self.last_status.conflict_files = result.remaining_conflicts.clone();
+        Ok(result)
+    }
 }
 
 pub struct AppState(pub Mutex<SessionService>);
@@ -526,6 +555,22 @@ pub fn suggest_drugs(state: State<'_, AppState>, query: String) -> Result<Vec<St
 #[tauri::command]
 pub fn preview_age(dob: String, reference_date: Option<String>) -> Result<AgeInfo, String> {
     preview_age_with_today(&dob, reference_date.as_deref(), current_today())
+}
+
+#[tauri::command]
+pub fn preview_conflict_merge(
+    state: State<'_, AppState>,
+    conflict_filename: String,
+) -> Result<ConflictMergePreview, String> {
+    lock_state(&state)?.preview_conflict_merge(&conflict_filename)
+}
+
+#[tauri::command]
+pub fn apply_conflict_merge(
+    state: State<'_, AppState>,
+    conflict_filename: String,
+) -> Result<ConflictMergeResult, String> {
+    lock_state(&state)?.apply_conflict_merge(&conflict_filename)
 }
 
 #[cfg(test)]

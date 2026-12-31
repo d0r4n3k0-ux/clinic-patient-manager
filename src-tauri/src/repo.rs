@@ -1,7 +1,7 @@
 use crate::domain::{
-    calculate_age, compute_followup_date, normalize_phone, normalize_vietnamese, parse_iso_date,
-    validate_guardian_relation, validate_medication_form, validate_phone, validate_weight_kg,
-    DEFAULT_MEDICATION_FORM,
+    calculate_age, compute_followup_date, generate_uid, normalize_phone, normalize_vietnamese,
+    parse_iso_date, validate_guardian_relation, validate_medication_form, validate_phone,
+    validate_weight_kg, DEFAULT_MEDICATION_FORM,
 };
 use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction};
@@ -306,14 +306,16 @@ pub fn create_patient(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| db_err("Không thể bắt đầu transaction tạo bệnh nhân", e))?;
+    let uid = generate_uid("p");
     tx.execute(
         "INSERT INTO patients (
-            full_name, full_name_norm, dob,
+            uid, full_name, full_name_norm, dob,
             address, address_norm,
             guardian_name, guardian_name_norm, guardian_relation,
             notes, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
+            uid,
             p.full_name,
             p.full_name_norm,
             p.dob,
@@ -758,13 +760,15 @@ pub fn create_visit(
         .map_err(|e| db_err("Không thể bắt đầu transaction tạo đợt khám", e))?;
     let v = validate_visit_input(&tx, input)?;
 
+    let uid = generate_uid("v");
     tx.execute(
         "INSERT INTO visits (
-            patient_id, visit_date, visit_type, weight_kg,
+            uid, patient_id, visit_date, visit_type, weight_kg,
             diagnosis, treatment_days, followup_date,
             created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
+            uid,
             input.patient_id,
             v.visit_date,
             v.visit_type,

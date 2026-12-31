@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { ConflictMergeModal } from "./components/ConflictMergeModal";
 import { PatientHeader } from "./components/PatientHeader";
 import { PatientSidebar } from "./components/PatientSidebar";
 import { StorageGate } from "./components/StorageGate";
 import { TopBar } from "./components/TopBar";
 import { VisitList } from "./components/VisitList";
 import type {
+  ConflictMergeResult,
   PatientDetail,
   PatientFilter,
   PatientInput,
@@ -13,6 +15,11 @@ import type {
   StorageStatus,
   VisitInput,
 } from "./types";
+
+function nowTimeHm(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
 
 const DEFAULT_FILTER: PatientFilter = {
   search: null,
@@ -30,6 +37,11 @@ export default function App() {
   );
   const [switchingDir, setSwitchingDir] = useState(false);
   const [appBannerError, setAppBannerError] = useState<string | null>(null);
+  const [appBannerInfo, setAppBannerInfo] = useState<string | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [activeConflictFile, setActiveConflictFile] = useState<string | null>(
+    null,
+  );
 
   const [filter, setFilter] = useState<PatientFilter>(DEFAULT_FILTER);
   const [patients, setPatients] = useState<PatientSummary[]>([]);
@@ -111,6 +123,9 @@ export default function App() {
     setDetailError(null);
     setPatientMode("view");
     setAppBannerError(null);
+    setAppBannerInfo(null);
+    setLastSavedAt(null);
+    setActiveConflictFile(null);
   }, []);
 
   const applyStorageStatus = useCallback(
@@ -200,6 +215,7 @@ export default function App() {
   async function handleSavePatient(input: PatientInput, editPatientId?: number) {
     if (patientMode === "create") {
       const newId = await api.createPatient(input);
+      setLastSavedAt(nowTimeHm());
       setPatientDetail(null);
       setDetailError(null);
       setSelectedPatientId(newId);
@@ -210,6 +226,7 @@ export default function App() {
     const targetId = editPatientId ?? selectedPatientId;
     if (patientMode === "edit" && targetId !== null) {
       await api.updatePatient(targetId, input);
+      setLastSavedAt(nowTimeHm());
       setPatientMode("view");
       await Promise.all([loadPatients(filter), loadPatientDetail(targetId)]);
     }
@@ -218,6 +235,7 @@ export default function App() {
   async function handleDeletePatient(deletedId: number) {
     const prevIdx = patients.findIndex((p) => p.id === deletedId);
     await api.deletePatient(deletedId);
+    setLastSavedAt(nowTimeHm());
 
     const updated = await loadPatients(filter);
     const remaining = updated ?? patients.filter((p) => p.id !== deletedId);
@@ -245,6 +263,7 @@ export default function App() {
 
   async function handleCreateVisit(input: VisitInput): Promise<number> {
     const newId = await api.createVisit(input);
+    setLastSavedAt(nowTimeHm());
     await Promise.all([
       loadPatientDetail(input.patientId),
       loadPatients(filter),
@@ -254,6 +273,7 @@ export default function App() {
 
   async function handleUpdateVisit(visitId: number, input: VisitInput) {
     await api.updateVisit(visitId, input);
+    setLastSavedAt(nowTimeHm());
     await Promise.all([
       loadPatientDetail(input.patientId),
       loadPatients(filter),
@@ -265,10 +285,33 @@ export default function App() {
       return;
     }
     await api.deleteVisit(visitId);
+    setLastSavedAt(nowTimeHm());
     await Promise.all([
       loadPatientDetail(selectedPatientId),
       loadPatients(filter),
     ]);
+  }
+
+  async function handleConflictMerged(result: ConflictMergeResult) {
+    setActiveConflictFile(null);
+    setLastSavedAt(nowTimeHm());
+    setStorageStatus((prev) =>
+      prev ? { ...prev, conflictFiles: result.remainingConflicts } : prev,
+    );
+    const total =
+      result.addedPatients +
+      result.updatedPatients +
+      result.addedVisits +
+      result.updatedVisits;
+    setAppBannerInfo(
+      total === 0
+        ? `Đã lưu trữ file xung đột "${result.conflictFilename}" vào backups/${result.archivedConflictFile} (không có dữ liệu mới hơn).`
+        : `Đã gộp "${result.conflictFilename}": +${result.addedPatients} bệnh nhân, ${result.updatedPatients} hồ sơ cập nhật, +${result.addedVisits} đợt khám, ${result.updatedVisits} đợt khám cập nhật. File gốc đã lưu trong backups/.`,
+    );
+    await loadPatients(filter);
+    if (selectedPatientId !== null) {
+      await loadPatientDetail(selectedPatientId);
+    }
   }
 
   if (booting) {
@@ -327,8 +370,24 @@ export default function App() {
       <TopBar
         status={storageStatus}
         switchingDir={switchingDir}
+        lastSavedAt={lastSavedAt}
         onChangeDir={handleChangeDir}
+        onInspectConflict={(file) => setActiveConflictFile(file)}
       />
+
+      {appBannerInfo && (
+        <div className="app-info-banner" role="status">
+          <span>{appBannerInfo}</span>
+          <button
+            type="button"
+            className="banner-dismiss-btn"
+            aria-label="Đóng thông báo"
+            onClick={() => setAppBannerInfo(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {appBannerError && (
         <div className="app-error-banner" role="alert">
@@ -407,6 +466,15 @@ export default function App() {
           ) : null}
         </main>
       </div>
+
+      {activeConflictFile && (
+        <ConflictMergeModal
+          conflictFilename={activeConflictFile}
+          readOnly={readOnly}
+          onClose={() => setActiveConflictFile(null)}
+          onMerged={handleConflictMerged}
+        />
+      )}
     </div>
   );
 }
